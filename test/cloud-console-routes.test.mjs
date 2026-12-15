@@ -166,6 +166,7 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
     ['/console/favicon.svg', /image\/svg\+xml/],
     ['/console/favicon-32.png', /image\/png/],
     ['/console/social-card.png', /image\/png/],
+    ['/console/social_card_2.jpeg', /image\/jpeg/],
   ]) {
     const response = await fetch(`${base}${asset}`)
     assert.equal(response.status, 200, asset)
@@ -232,8 +233,8 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.match(docsBody, /\/console\/logo\.svg/)
   assert.match(docsBody, /href="\/console\/favicon\.svg"/)
   assert.match(docsBody, /rel="canonical" href="https:\/\/cloud\.example\.test\/docs"/)
-  assert.match(docsBody, /property="og:image" content="https:\/\/cloud\.example\.test\/console\/social-card\.png"/)
-  assert.match(docsBody, /property="og:image:width" content="1200"/)
+  assert.match(docsBody, /property="og:image" content="https:\/\/cloud\.example\.test\/console\/social_card_2\.jpeg"/)
+  assert.match(docsBody, /property="og:image:width" content="2720"/)
   assert.match(docsBody, /name="twitter:card" content="summary_large_image"/)
   assert.match(docsBody, /Authorization: Bearer/)
   assert.match(docsBody, /\/dashboard\/api-keys/)

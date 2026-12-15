@@ -159,6 +159,7 @@ const PUBLIC_CONSOLE_ASSETS = new Set([
   '/console/favicon.svg',
   '/console/favicon-32.png',
   '/console/social-card.png',
+  '/console/social_card_2.jpeg',
 ])
 const CONSOLE_ASSETS = new Map([
   ['/console/style.css', { file: path.join(import.meta.dirname, 'console', 'style.css'), type: 'text/css; charset=utf-8' }],
@@ -166,6 +167,7 @@ const CONSOLE_ASSETS = new Map([
   ['/console/favicon.svg', { file: path.join(import.meta.dirname, 'console', 'favicon.svg'), type: 'image/svg+xml' }],
   ['/console/favicon-32.png', { file: path.join(import.meta.dirname, 'console', 'favicon-32.png'), type: 'image/png' }],
   ['/console/social-card.png', { file: path.join(import.meta.dirname, 'console', 'social-card.png'), type: 'image/png' }],
+  ['/console/social_card_2.jpeg', { file: path.join(import.meta.dirname, 'console', 'social_card_2.jpeg'), type: 'image/jpeg' }],
   ['/console/charts.js', { file: path.join(import.meta.dirname, 'console', 'charts.js'), type: 'text/javascript; charset=utf-8' }],
   ['/console/app.js', { file: path.join(import.meta.dirname, 'console', 'app.js'), type: 'text/javascript; charset=utf-8' }],
   ['/console/world-map.js', { file: path.join(import.meta.dirname, 'console', 'world-map.js'), type: 'text/javascript; charset=utf-8' }],
@@ -480,7 +482,7 @@ function serveDocs(res) {
       __API_BASE__: `${PUBLIC_URL}/v1`,
       __ADMIN_BASE__: PUBLIC_URL,
       __DOCS_URL__: `${PUBLIC_URL}/docs`,
-      __SOCIAL_IMAGE__: `${PUBLIC_URL}/console/social-card.png`,
+      __SOCIAL_IMAGE__: `${PUBLIC_URL}/console/social_card_2.jpeg`,
       __DEFAULT_LOCATION__: catalog.DEFAULT_LOCATION?.name || '',
       __DEFAULT_SERVER_TYPE__: catalog.SERVER_TYPES[0]?.name || '',
     })

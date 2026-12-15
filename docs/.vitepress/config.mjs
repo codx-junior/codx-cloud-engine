@@ -2,9 +2,9 @@ import { defineConfig } from 'vitepress'
 
 const GITHUB = 'https://github.com/codx-junior/codx-cloud-engine'
 const SITE = 'https://cxj-cloud-engine.codx-junior.ai'
-const OG_IMAGE = `${SITE}/social-card.png`
+const OG_IMAGE = `${SITE}/social_card_2.jpeg`
 const SITE_DESCRIPTION = 'A single-host KVM cloud with a Hetzner-compatible API and an operator console.'
-const OG_IMAGE_ALT = 'codx-cloud-engine logo and the tagline “KVM cloud in a box”'
+const OG_IMAGE_ALT = 'codx-cloud-engine — the open-source orchestration engine for AI-driven dev workspaces'
 
 function canonicalUrl(relativePath) {
   if (!relativePath || relativePath === '404.md') return null
@@ -29,9 +29,9 @@ export default defineConfig({
     ['meta', { property: 'og:site_name', content: 'codx-cloud-engine' }],
     ['meta', { property: 'og:locale', content: 'en_US' }],
     ['meta', { property: 'og:image', content: OG_IMAGE }],
-    ['meta', { property: 'og:image:type', content: 'image/png' }],
-    ['meta', { property: 'og:image:width', content: '1200' }],
-    ['meta', { property: 'og:image:height', content: '630' }],
+    ['meta', { property: 'og:image:type', content: 'image/jpeg' }],
+    ['meta', { property: 'og:image:width', content: '2720' }],
+    ['meta', { property: 'og:image:height', content: '1530' }],
     ['meta', { property: 'og:image:alt', content: OG_IMAGE_ALT }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:image', content: OG_IMAGE }],
