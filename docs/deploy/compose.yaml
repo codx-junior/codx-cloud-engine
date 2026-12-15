@@ -1,0 +1,29 @@
+# Deploy the public documentation site behind the existing Traefik edge.
+#
+#   docker compose -f docs/deploy/compose.yaml up -d --build
+#
+# Override DOCS_HOST, DOCS_TRAEFIK_NETWORK or DOCS_CERT_RESOLVER for another
+# deployment. The container joins the network Traefik watches for labels.
+services:
+  docs:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: codx-cloud-engine-docs:local
+    container_name: codx-cloud-engine-docs
+    restart: unless-stopped
+    networks:
+      - traefik
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${DOCS_TRAEFIK_NETWORK:-docker_default}"
+      traefik.http.routers.codx-cloud-engine-docs.rule: "Host(`${DOCS_HOST:-cxj-cloud-engine.codx-junior.ai}`)"
+      traefik.http.routers.codx-cloud-engine-docs.entrypoints: "websecure"
+      traefik.http.routers.codx-cloud-engine-docs.service: "codx-cloud-engine-docs"
+      traefik.http.routers.codx-cloud-engine-docs.tls: "true"
+      traefik.http.routers.codx-cloud-engine-docs.tls.certresolver: "${DOCS_CERT_RESOLVER:-myresolver}"
+      traefik.http.services.codx-cloud-engine-docs.loadbalancer.server.port: "80"
+networks:
+  traefik:
+    name: "${DOCS_TRAEFIK_NETWORK:-docker_default}"
+    external: true

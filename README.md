@@ -1,0 +1,131 @@
+# codx-cloud-engine
+
+A single-host KVM cloud with a Hetzner Cloud v1-compatible API and an operator console. It turns one Linux host into a small IaaS: QEMU virtual machines, a private edge, TLS by hostname, SSH consoles, volumes, traffic analytics and per-server edge rules.
+
+This repository contains the engine only. It does not include a tenant-facing portal.
+
+**Status:** single-host MVP. There is no multi-node scheduling, HA controller or automatic failover. The service is privileged: it manages QEMU, host shares and the edge configuration.
+
+**Documentation:** <https://cxj-cloud-engine.codx-junior.ai>
+
+## What it does
+
+- Creates, starts, stops, rebuilds and deletes KVM guests through a Hetzner-compatible subset of `/v1/*`.
+- Deploys the 20 built-in apps (WordPress, codx-junior, DeepSeek Harness, ...) with cloud-init installers, and keeps each app's usage output and installer log in SQLite.
+- Gives each server a hostname on one shared edge IP; Traefik terminates TLS and routes by `Host()`.
+- Exposes an operator console at `/dashboard` with monitoring, volumes, server types, shares, routes, analytics, security rules, API keys and an in-browser SSH terminal.
+- Keeps state in SQLite under `var/cloud.db`.
+- Stores the generated edge routes in the Traefik file-provider file configured by `CJ_CLOUD_TRAEFIK_ROUTES`.
+
+## Requirements
+
+- Linux x86-64 with KVM (`/dev/kvm`), root access, and an unused private bridge address (default `10.201.0.1`).
+- Node.js 24 or newer and npm.
+- QEMU (`qemu-system-x86` and `qemu-utils`), `cloud-image-utils` or `genisoimage`, OpenSSL, Docker (for the default traffic-log collector), Traefik and optionally netdata.
+- A public address for the edge, TLS termination at Traefik, and DNS for:
+  - the admin host (`CJ_CLOUD_HOST`), for example `cloud.example.com`;
+  - the Traefik dashboard host (`CJ_TRAEFIK_HOST`), for example `traefik.cloud.example.com`;
+  - the tenant hostname zone (`CJ_CLOUD_EDGE_ZONE`), for example `vm.example.com`.
+
+The admin and Traefik hosts must share an **admin-only** cookie domain, and tenant hosts must not be inside it. A safe layout is:
+
+```text
+admin cookie domain:  .cloud.example.com
+cloud host:           cloud.example.com
+Traefik host:         traefik.cloud.example.com
+tenant hosts:         *.vm.example.com
+```
+
+Set the cookie domain to `.cloud.example.com`, never to `.example.com`. The service refuses or narrows an unsafe parent-domain setting and can reject tenant hostnames that fall inside the admin subtree.
+
+Traefik must be configured with a file provider pointing at `CJ_CLOUD_TRAEFIK_ROUTES`, an `https` entrypoint, and the certificate resolver named by `CJ_TRAEFIK_CERT_RESOLVER` (default `myresolver`). The engine only generates the dynamic routers, services and middlewares; it does not install Traefik or DNS.
+
+## Install
+
+```bash
+cp .env.example .env
+# Fill in the required hostnames, public IP, Traefik route path and admin credentials.
+sudo bash deploy/install.sh
+```
+
+`install.sh` installs QEMU and the small Node dependency set, verifies the base-image downloads against the vendor checksum manifests, generates missing admin/session/traffic secrets, installs a systemd unit and starts the service. It refuses to start until the required `.env` values are filled in.
+
+Before the first install, also prepare:
+
+- a Traefik instance with the file provider and certificate resolver;
+- the wildcard/admin DNS records;
+- Docker/netdata if you want the default traffic and host-monitor integrations;
+- capacity for the base images under `var/images/`.
+
+See [docs/operations.md](docs/operations.md) for the host layout and operational steps.
+
+## API
+
+The public reference is served at `/docs` (also `/api-docs`) and is available without an admin session. It documents authentication, scopes, endpoints and the error shape.
+
+The installation-time project token is generated once at `var/token` (mode `0600`). It is a full-access credential. Additional named API keys can be created from the console; keys are stored as hashes and can be read-only or read-write. Admin API keys can call operator endpoints, but only a browser session can create or revoke keys.
+
+```bash
+TOKEN="$(cat var/token)"
+curl -fsS https://"$CJ_CLOUD_HOST"/v1/server_types \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+The engine implements one project and one operator surface. A project token can manage every server on the host. Treat it as an administrator credential; per-tenant ownership and authorization are outside the scope of this repository.
+
+## Console
+
+The operator console is at `/dashboard` and is protected by `CJ_ADMIN_PASSWORD`. It includes:
+
+- host and per-instance graphs (netdata plus process sampling);
+- server, volume, server-type, app deployment and host-share management (the Apps page lists all 20 presets and retained installer logs);
+- edge route and Traefik configuration views;
+- traffic analytics (click-built AND query filters, country/IP/source drilldowns, saved queries) and per-server security rules;
+- a platform guide at `/dashboard/docs` covering every console section, with the Analytics query syntax and examples;
+- an in-browser SSH terminal (WebSocket, xterm.js, ssh2).
+
+The browser terminal uses a platform management key generated at `var/management_key` and enrolled in new servers. A root password returned by the API is not persisted for new servers; older rows may still carry a legacy password for console fallback. Resetting a root password enrolls the management key and makes the new password available to the operator.
+
+## Configuration
+
+All configuration is environment-based. [`.env.example`](.env.example) documents every variable and includes a safe hostname layout. The key security rules are:
+
+- `CJ_ADMIN_PASSWORD` and `CJ_SESSION_SECRET` are required. Sessions are bound to both; rotating either signs out every admin session.
+- `CJ_COOKIE_DOMAIN` defaults to the admin host. It may not cover tenant hostnames.
+- `CJ_CATALOG_FILE` points at the deployment's server/location/image/price catalog. It defaults to the neutral example under `config/`; supply your own file for production data.
+- `CJ_CLOUD_EDGE_ZONE` is the zone used to qualify simple server names. It must not be inside `CJ_CLOUD_HOST`.
+- `CJ_CLOUD_PUBLIC_IP` is advertised by the API as the shared edge address.
+- `CJ_CLOUD_TRAEFIK_ROUTES` is the file-provider path Traefik reads. The API rewrites it atomically.
+
+Runtime data lives in `var/`: the SQLite database, base images, overlays, volumes, management key, project token and generated seeds. Treat it as sensitive; it is ignored by Git.
+
+## Apps
+
+`GET /v1/apps` returns the active app catalog (20 built-ins are seeded once, then editable through the Apps page and `/admin/apps`). Select one with `"app": "<id>"` in `POST /v1/servers` or from the **Create virtual server** form in the console. The DSH app installs DeepSeek Harness behind nginx on port 80; DSH authenticates with its own process token and the usage output contains the tokenized launch URL. Installer output is collected over qemu-guest-agent and stored in `server_app_deployments`; the server page and `/admin/app-deployments` keep it reviewable. See [docs/apps.md](docs/apps.md).
+
+## Health and tests
+
+```bash
+npm test
+curl -fsS http://127.0.0.1:8788/healthz
+bash deploy/smoke.sh
+```
+
+`npm test` runs the cloud unit and HTTP integration tests. The smoke test creates and deletes a real server and needs a configured host with the base images present.
+
+## Security and limitations
+
+See [SECURITY.md](SECURITY.md) for the reporting process and the current trust model. Important limitations of this single-host engine:
+
+- The admin console uses a password, not OIDC or MFA.
+- The engine is one project, not a multi-tenant control plane.
+- The host is trusted; a host compromise compromises every guest. Host and QEMU patching are the operator's responsibility.
+- There is no built-in HA, backup or disaster recovery. Back up `var/` and the SQLite database separately.
+- Traffic analytics stores raw client IPs for the retention window by default (`CJ_TRAFFIC_STORE_IP=0` disables that).
+- The platform management key and root-password reset paths give an administrator root-level access to guests.
+
+## License and marks
+
+Licensed under the GNU Affero General Public License, version 3 or later. See [LICENSE](LICENSE). The names, logos and brand assets are governed by [TRADEMARKS.md](TRADEMARKS.md). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+This project speaks a subset of the Hetzner Cloud API for compatibility. It is not affiliated with or endorsed by Hetzner Online GmbH.

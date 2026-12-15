@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 267 266" width="267" height="266" role="img" aria-label="codx-cloud-engine">
+  <title>codx-cloud-engine</title>
+  <desc>Cloud Within: the codx-junior bracket mark with a three-lobe cloud held in its open centre.</desc>
+  <path fill="#DA3EDA" d="M75.5 30H190.5L236 75.5V189.5L190.5 235V74.5H75.5Z"/>
+  <path fill="#FF4FC8" d="M30 75H75.5V189.5H144L189.5 235H75.5L30 189.5Z"/>
+  <g fill="#F4D4FF">
+    <rect x="93" y="136" width="81" height="24" rx="12"/>
+    <circle cx="111" cy="138" r="18"/>
+    <circle cx="133" cy="128" r="23"/>
+    <circle cx="157" cy="138" r="17"/>
+  </g>
+</svg>

@@ -1,0 +1,37 @@
+#!/usr/bin/python3
+import json, os, subprocess
+CONFIG = '/run/cj-config'
+STATE = '/run/cj-shares.json'
+os.makedirs(CONFIG, exist_ok=True)
+if not os.path.ismount(CONFIG):
+    subprocess.run(['mount', '-t', '9p', '-o', 'trans=virtio,version=9p2000.L,ro', 'cjconfig', CONFIG], check=False)
+try:
+    with open(os.path.join(CONFIG, 'mounts.json')) as handle:
+        data = json.load(handle)
+except Exception as error:
+    print('cj-mount-shares: no config:', error)
+    raise SystemExit(0)
+try:
+    with open(STATE) as handle:
+        previous = json.load(handle)
+except Exception:
+    previous = {}
+current = {}
+for mount in data.get('mounts', []):
+    target = mount.get('target')
+    tag = mount.get('tag')
+    if not target or not tag:
+        continue
+    readonly = bool(mount.get('readonly', True))
+    current[target] = {'tag': tag, 'readonly': readonly}
+    os.makedirs(target, exist_ok=True)
+    if os.path.ismount(target):
+        continue
+    options = 'trans=virtio,version=9p2000.L,cache=none' + (',ro' if readonly else '')
+    result = subprocess.run(['mount', '-t', '9p', '-o', options, tag, target], capture_output=True, text=True)
+    print('cj-mount-shares:', tag, '->', target, result.returncode, result.stderr.strip())
+for target in previous:
+    if target not in current and os.path.ismount(target):
+        subprocess.run(['umount', target], check=False)
+with open(STATE, 'w') as handle:
+    json.dump(current, handle)

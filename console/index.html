@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__PRODUCT_NAME__ · console</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0e0e12">
+<link rel="stylesheet" href="/console/style.css">
+<link rel="icon" href="/console/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/console/favicon-32.png" sizes="32x32" type="image/png">
+</head>
+<body>
+<header>
+  <img class="logo" src="/console/logo.svg" width="32" height="32" alt="">
+  <div>
+    <h1>__PRODUCT_NAME__</h1>
+    <div class="sub">monitoring · analytics · security · server types · virtual servers · API keys</div>
+  </div>
+  <div class="spacer"></div>
+  <span class="pill" id="edge">edge</span>
+  <span class="pill live" id="freshness">connecting…</span>
+  <a class="act" href="/docs" target="_blank" rel="noreferrer">API docs</a>
+  <a class="act" id="logout" href="/logout">sign out</a>
+</header>
+
+<main id="app" data-traefik="__TRAEFIK_DASHBOARD_URL__" data-edge-zone="__EDGE_ZONE__" data-cloud-host="__CLOUD_HOST__" data-traefik-sso="__TRAEFIK_SSO__">
+  <div class="err" id="globalErr" style="display:none"></div>
+  <nav id="nav" aria-label="Sections">
+    <a href="/dashboard" data-nav="overview">Overview</a>
+    <a href="/dashboard/servers" data-nav="servers">Servers</a>
+    <a href="/dashboard/apps" data-nav="apps">Apps</a>
+    <a href="/dashboard/server-types" data-nav="server-types">Server types</a>
+    <a href="/dashboard/volumes" data-nav="volumes">Volumes</a>
+    <a href="/dashboard/shares" data-nav="shares">Shares</a>
+    <a href="/dashboard/routes" data-nav="routes">Routes</a>
+    <a href="/dashboard/analytics" data-nav="analytics">Analytics</a>
+    <a href="/dashboard/security" data-nav="security">Security</a>
+    <a href="/dashboard/actions" data-nav="actions">Actions</a>
+    <a href="/dashboard/api-keys" data-nav="api-keys">API keys</a>
+    <a href="/dashboard/traefik" data-nav="traefik">Traefik</a>
+    <a href="/dashboard/docs" data-nav="docs">Docs</a>
+  </nav>
+  <div id="view"><div class="loading">Loading…</div></div>
+</main>
+
+<div class="ssh-terminal" id="terminalModal" role="dialog" aria-modal="true" aria-labelledby="terminalTitle">
+  <div class="ssh-terminal-head">
+    <strong id="terminalTitle">SSH console</strong>
+    <span class="pill" id="terminalStatus">connecting…</span>
+    <span class="pill copy-flash" id="terminalCopied" role="status" aria-live="polite"></span>
+    <span class="spacer"></span>
+    <button class="act" type="button" id="terminalKeyButton">private key</button>
+    <button class="act" type="button" id="terminalReconnect">reconnect</button>
+    <button class="act" type="button" id="terminalClose">close</button>
+  </div>
+  <div class="ssh-terminal-host" id="terminalHost"></div>
+  <div class="ssh-terminal-keypanel" id="terminalKeyPanel" hidden>
+    <label for="terminalKeyText">Authorized private key (OpenSSH or PEM)</label>
+    <textarea id="terminalKeyText" spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+    <div class="row-actions end">
+      <button class="act" type="button" id="terminalKeyCancel">cancel</button>
+      <button class="primary" type="button" id="terminalKeyConnect">connect with key</button>
+    </div>
+  </div>
+  <div class="ssh-terminal-notice" id="terminalError" hidden></div>
+</div>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true">
+  <div class="box">
+    <h2 id="modalTitle">Server created</h2>
+    <div id="modalBody"></div>
+    <div class="row-actions end"><button class="act" id="modalClose">Close</button></div>
+  </div>
+</div>
+
+<div class="modal" id="selectModal" role="dialog" aria-modal="true" aria-labelledby="selectTitle" style="z-index:20">
+  <div class="box">
+    <h2 id="selectTitle">Choose</h2>
+    <p id="selectMessage" style="color:var(--muted);white-space:pre-wrap"></p>
+    <label>Target<select id="selectValue"></select></label>
+    <div class="row-actions end">
+      <button class="act" id="selectCancel" type="button">Cancel</button>
+      <button class="primary" id="selectOk" type="button">Continue</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" style="z-index:20">
+  <div class="box">
+    <h2 id="confirmTitle">Confirm</h2>
+    <p id="confirmMessage" style="color:var(--muted);white-space:pre-wrap"></p>
+    <div class="row-actions end">
+      <button class="act" id="confirmCancel" type="button">Cancel</button>
+      <button class="primary danger" id="confirmOk" type="button">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script type="module" src="/console/app.js"></script>
+</body>
+</html>

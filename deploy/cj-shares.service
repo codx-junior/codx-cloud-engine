@@ -1,0 +1,11 @@
+[Unit]
+Description=codx-cloud-engine host shares
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cj-mount-shares
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+{
+  "name": "codx-cloud-engine",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Single-host KVM and Hetzner-compatible cloud API with an operator console",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "smoke": "bash deploy/smoke.sh",
+    "geoip:update": "node scripts/geoip-update.mjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "mmdb-lib": "3.0.5",
+    "ssh2": "1.17.0",
+    "ws": "8.23.2"
+  },
+  "license": "AGPL-3.0-or-later",
+  "engines": {
+    "node": ">=24"
+  }
+}

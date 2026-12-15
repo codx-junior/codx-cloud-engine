@@ -1,0 +1,22 @@
+[Unit]
+Description=codx-cloud-engine — Hetzner-compatible virtual server API
+Documentation=file://__INSTALL_DIR__/README.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__INSTALL_DIR__
+EnvironmentFile=__INSTALL_DIR__/.env
+ExecStart=__NODE_BIN__ server.mjs
+Restart=always
+# Virtual machines are daemonised QEMU processes in this cgroup. A controller
+# restart must not power them off.
+KillMode=process
+RestartSec=3
+LimitNOFILE=65535
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

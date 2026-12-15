@@ -1,0 +1,168 @@
+{
+  "currency": "EUR",
+  "vatRate": "0.00",
+  "locations": [
+    {
+      "id": 1,
+      "name": "example-1",
+      "description": "Example location",
+      "country": "DE",
+      "city": "Example City",
+      "latitude": 50.1109,
+      "longitude": 8.6821,
+      "network_zone": "eu-central"
+    }
+  ],
+  "datacenters": [
+    {
+      "id": 1,
+      "name": "example-1-dc1",
+      "description": "Example datacenter",
+      "location": {
+        "id": 1,
+        "name": "example-1"
+      }
+    }
+  ],
+  "images": [
+    {
+      "id": 1,
+      "name": "ubuntu-24.04",
+      "description": "Ubuntu 24.04 LTS (minimal cloud image)",
+      "type": "system",
+      "status": "available",
+      "architecture": "x86",
+      "os_flavor": "ubuntu",
+      "os_version": "24.04",
+      "rapid_deploy": true,
+      "created": "2026-01-01T00:00:00Z",
+      "deleted": false
+    },
+    {
+      "id": 2,
+      "name": "debian-12",
+      "description": "Debian 12 (generic cloud image)",
+      "type": "system",
+      "status": "available",
+      "architecture": "x86",
+      "os_flavor": "debian",
+      "os_version": "12",
+      "rapid_deploy": true,
+      "created": "2026-01-01T00:00:00Z",
+      "deleted": false
+    }
+  ],
+  "serverTypes": [
+    {
+      "id": 1,
+      "name": "small",
+      "description": "Example small server",
+      "cores": 1,
+      "memory": 2,
+      "disk": 20,
+      "storage_type": "local",
+      "cpu_type": "shared",
+      "cpu_vendor": "Example",
+      "architecture": "x86",
+      "deprecated": false,
+      "prices": [
+        {
+          "location": "example-1",
+          "price_hourly": {
+            "net": "0.0000",
+            "gross": "0.0000"
+          },
+          "price_monthly": {
+            "net": "0.0000",
+            "gross": "0.0000"
+          },
+          "included_traffic": 0
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "medium",
+      "description": "Example medium server",
+      "cores": 2,
+      "memory": 4,
+      "disk": 40,
+      "storage_type": "local",
+      "cpu_type": "shared",
+      "cpu_vendor": "Example",
+      "architecture": "x86",
+      "deprecated": false,
+      "prices": [
+        {
+          "location": "example-1",
+          "price_hourly": {
+            "net": "0.0000",
+            "gross": "0.0000"
+          },
+          "price_monthly": {
+            "net": "0.0000",
+            "gross": "0.0000"
+          },
+          "included_traffic": 0
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "small-arm",
+      "description": "Example small ARM server",
+      "cores": 2,
+      "memory": 4,
+      "disk": 40,
+      "storage_type": "local",
+      "cpu_type": "shared",
+      "cpu_vendor": "Example ARM",
+      "architecture": "arm",
+      "deprecated": false,
+      "prices": [
+        {
+          "location": "example-1",
+          "price_hourly": {
+            "net": "0.0000",
+            "gross": "0.0000"
+          },
+          "price_monthly": {
+            "net": "0.0000",
+            "gross": "0.0000"
+          },
+          "included_traffic": 0
+        }
+      ]
+    }
+  ],
+  "typeAliases": {},
+  "pricing": {
+    "primary_ips": [],
+    "floating_ips": [],
+    "floating_ip": {
+      "prices": []
+    },
+    "image": {
+      "price_per_gb_month": {
+        "net": "0.0000",
+        "gross": "0.0000"
+      }
+    },
+    "volume": {
+      "price_per_gb_month": {
+        "net": "0.0000",
+        "gross": "0.0000"
+      }
+    },
+    "server_backup": {
+      "percentage": "0"
+    },
+    "traffic": {
+      "price_per_tb": {
+        "net": "0.0000",
+        "gross": "0.0000"
+      }
+    },
+    "load_balancer_types": []
+  }
+}

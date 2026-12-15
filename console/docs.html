@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__PRODUCT_NAME__ · API reference</title>
+<meta name="description" content="Create and run virtual servers from another service. A practical subset of the Hetzner Cloud v1 API, with real KVM on our own host.">
+<meta name="theme-color" content="#0e0e12">
+<link rel="canonical" href="__DOCS_URL__">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="__PRODUCT_NAME__">
+<meta property="og:title" content="__PRODUCT_NAME__ API — Hetzner-compatible virtual servers">
+<meta property="og:description" content="Create and run virtual servers from another service. A practical subset of the Hetzner Cloud v1 API, with real KVM on our own host.">
+<meta property="og:url" content="__DOCS_URL__">
+<meta property="og:image" content="__SOCIAL_IMAGE__">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="__PRODUCT_NAME__ — the bracket mark with a cloud in its keep on a dark field">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="__PRODUCT_NAME__ API — Hetzner-compatible virtual servers">
+<meta name="twitter:description" content="Create and run virtual servers from another service. A practical subset of the Hetzner Cloud v1 API, with real KVM on our own host.">
+<meta name="twitter:image" content="__SOCIAL_IMAGE__">
+<meta name="twitter:image:alt" content="__PRODUCT_NAME__ — the bracket mark with a cloud in its keep on a dark field">
+<link rel="icon" href="/console/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/console/favicon-32.png" sizes="32x32" type="image/png">
+<style>
+  :root{
+    --bg:#0e0e12;--panel:#16161d;--panel2:#1c1c25;--line:#2a2a36;
+    --text:#ececf1;--muted:#9a9aa8;--accent:#dc28aa;--accent2:#8f008f;
+    --ok:#3ddc97;--warn:#f5b942;--bad:#ff5d6c;--blue:#5aa9ff;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;background:radial-gradient(900px 420px at 12% -10%,#2a1024 0%,transparent 60%),var(--bg);
+    color:var(--text);font:14px/1.55 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  }
+  a{color:#ff8ad4}
+  header{
+    display:flex;align-items:center;gap:1rem;padding:.85rem 1.4rem;border-bottom:1px solid var(--line);
+    background:linear-gradient(90deg,#1a0d18,#0e0e12);position:sticky;top:0;z-index:5;
+  }
+  .logo{width:32px;height:32px;display:block;flex:none}
+  header h1{font-size:15px;margin:0;font-weight:650;letter-spacing:.2px}
+  header .sub{color:var(--muted);font-size:12px}
+  header .spacer{flex:1}
+  header .links{display:flex;gap:.4rem;flex-wrap:wrap}
+  header .links a{
+    color:var(--muted);text-decoration:none;font-size:12px;border:1px solid transparent;padding:.3rem .55rem;border-radius:7px;
+  }
+  header .links a:hover{color:var(--text);border-color:var(--line)}
+  header .links a.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-weight:650}
+  main{max-width:1100px;margin:0 auto;padding:1.4rem 1.4rem 5rem}
+  .hero{border:1px solid var(--line);background:linear-gradient(135deg,#1c121d,var(--panel));border-radius:16px;padding:1.4rem;margin-bottom:1.1rem}
+  .kicker{margin:0 0 .2rem;color:var(--accent);font-size:11px;text-transform:uppercase;letter-spacing:.12em;font-weight:700}
+  .hero h2{margin:0;font-size:28px;letter-spacing:-.4px}
+  .hero p{color:var(--muted);max-width:780px;margin:.4rem 0 0}
+  .base{
+    display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;background:#0b0b0f;border:1px solid var(--line);
+    border-radius:10px;padding:.6rem .8rem;margin-top:1rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;
+  }
+  .base .label{color:var(--muted);font-family:inherit;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+  .pill{display:inline-flex;align-items:center;gap:.35rem;border:1px solid var(--line);border-radius:999px;padding:.2rem .6rem;font-size:11px;color:var(--muted)}
+  .pill.ok{color:#b8ffd9;border-color:#1f5a41;background:#0f2a20}
+  .pill.warn{color:#ffd9a8;border-color:#5a431f;background:#2a2010}
+  section.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:1.1rem;margin-bottom:1rem}
+  section.panel h3{margin:0 0 .5rem;font-size:18px;letter-spacing:-.2px}
+  section.panel h4{margin:1.1rem 0 .35rem;font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+  p{margin:.35rem 0}
+  .muted{color:var(--muted)}
+  .small{font-size:12px}
+  code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;
+    background:#0b0b0f;border:1px solid var(--line);border-radius:5px;padding:.08rem .32rem;
+  }
+  pre{
+    background:#0b0b0f;border:1px solid var(--line);border-radius:10px;padding:.8rem .9rem;overflow:auto;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;margin:.5rem 0;
+  }
+  pre code{background:none;border:0;padding:0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.7rem;margin-top:.7rem}
+  .card{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:.8rem}
+  .card strong{display:block;margin-bottom:.2rem}
+  .card p{margin:0;color:var(--muted);font-size:12px}
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin:.6rem 0}
+  table{width:100%;border-collapse:collapse;min-width:620px}
+  th,td{text-align:left;padding:.55rem .65rem;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);background:#131319}
+  tr:last-child td{border-bottom:0}
+  td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;white-space:nowrap}
+  .method{display:inline-block;border-radius:5px;padding:.05rem .35rem;font-size:10px;font-weight:700;letter-spacing:.04em;border:1px solid var(--line)}
+  .get{color:#b8d9ff;background:#102035;border-color:#234b73}
+  .post{color:#b8ffd9;background:#0f2a20;border-color:#1f5a41}
+  .put{color:#ffd9a8;background:#2a2010;border-color:#5a431f}
+  .del{color:#ffb3ba;background:#2a1015;border-color:#5a1f29}
+  .note{border-left:3px solid var(--accent);background:#1c121d;border-radius:0 8px 8px 0;padding:.6rem .8rem;margin:.7rem 0}
+  .note.warn{border-left-color:var(--warn);background:#2a2010}
+  .toc{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.8rem}
+  .toc a{font-size:12px;text-decoration:none;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:.2rem .6rem}
+  .toc a:hover{color:var(--text)}
+  footer{border-top:1px solid var(--line);margin-top:1.5rem;padding-top:1rem;color:var(--muted);font-size:12px}
+  @media (max-width:720px){
+    header{padding:.7rem .8rem}header .sub{display:none}
+    main{padding:1rem .8rem 4rem}.hero h2{font-size:22px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <img class="logo" src="/console/logo.svg" width="32" height="32" alt="">
+  <div>
+    <h1>__PRODUCT_NAME__ API</h1>
+    <div class="sub">Hetzner-compatible virtual servers · one host · real KVM</div>
+  </div>
+  <div class="spacer"></div>
+  <nav class="links" aria-label="Site">
+    <a href="/dashboard">Dashboard</a>
+    <a href="/dashboard/api-keys">API keys</a>
+    <a href="/healthz">Health</a>
+    <a class="primary" href="/v1/meta">/v1/meta</a>
+  </nav>
+</header>
+
+<main>
+  <div class="hero">
+    <p class="kicker">API reference · v1</p>
+    <h2>Create and run virtual servers from another service.</h2>
+    <p>The API speaks a practical subset of the Hetzner Cloud v1 contract. Create a named key on the admin dashboard, send it as a Bearer token, and create servers, volumes and SSH keys. Reads are open to read-only keys; mutations need read-write.</p>
+    <div class="base">
+      <span class="label">base URL</span>
+      <span>__API_BASE__</span>
+      <span class="pill ok">Bearer auth</span>
+      <span class="pill">JSON</span>
+    </div>
+    <div class="toc" aria-label="Contents">
+      <a href="#auth">Authentication</a>
+      <a href="#quickstart">Quick start</a>
+      <a href="#catalog">Catalog</a>
+      <a href="#apps">Apps</a>
+      <a href="#types">Server types</a>
+      <a href="#servers">Servers</a>
+      <a href="#actions">Actions</a>
+      <a href="#metrics">Metrics</a>
+      <a href="#volumes">Volumes</a>
+      <a href="#keys">SSH keys</a>
+      <a href="#admin-api">Admin API</a>
+      <a href="#shares">Host shares</a>
+      <a href="#routes">Edge routes</a>
+      <a href="#errors">Errors</a>
+      <a href="#limits">Limits</a>
+    </div>
+  </div>
+
+  <section class="panel" id="auth">
+    <h3>Authentication</h3>
+    <p>Every <code>/v1</code> request except <code>/v1/meta</code> needs a Bearer token:</p>
+    <pre><code>Authorization: Bearer cj_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</code></pre>
+    <p>Create service keys at <a href="/dashboard/api-keys">/dashboard/api-keys</a>. The token is shown once; the server stores only its hash. The install-time project token in <code>var/token</code> also works and has full access.</p>
+    <div class="grid">
+      <div class="card"><strong>role: user</strong><p><code>/v1</code> only. Can manage servers, volumes and SSH keys, but every <code>/admin/*</code> request answers <code>403 forbidden</code>. This is the role for tenant automation.</p></div>
+      <div class="card"><strong>role: admin</strong><p><code>/v1</code> plus the <a href="#admin-api">admin API</a>: host shares, server types, monitoring. Only give this to platform automation, never tenants.</p></div>
+      <div class="card"><strong>scope: read / write</strong><p>Read-only keys can only GET; mutating requests answer <code>403 insufficient_scope</code>. A read-only admin key cannot change shares or types.</p></div>
+      <div class="card"><strong>Revocation</strong><p>Revoking a key is immediate: its next request answers <code>401 unauthorized</code>. Keys are created and revoked only from the admin browser session.</p></div>
+    </div>
+    <div class="note">The install-time project token in <code>var/token</code> is a full-access admin credential. Browser sessions are admin too. A key can never mint another key.</div>
+  </section>
+
+  <section class="panel" id="quickstart">
+    <h3>Quick start</h3>
+    <p>List the catalog, create a server, then poll the returned action:</p>
+    <pre><code>export CJ_TOKEN='cj_...'
+export CJ_API='__API_BASE__'
+
+curl -s "$CJ_API/server_types" \
+  -H "Authorization: Bearer $CJ_TOKEN"
+
+curl -s -X POST "$CJ_API/servers" \
+  -H "Authorization: Bearer $CJ_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "name": "web-1",
+    "server_type": "__DEFAULT_SERVER_TYPE__",
+    "image": "ubuntu-24.04",
+    "location": "__DEFAULT_LOCATION__",
+    "start_after_create": true
+  }'
+
+# the same server, deployed by an app from /v1/apps
+curl -s -X POST "$CJ_API/servers" \
+  -H "Authorization: Bearer $CJ_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "name": "harness-1",
+    "server_type": "__DEFAULT_SERVER_TYPE__",
+    "location": "__DEFAULT_LOCATION__",
+    "app": "dsh"
+  }'
+
+# watch the create action
+curl -s "$CJ_API/actions/1" \
+  -H "Authorization: Bearer $CJ_TOKEN"</code></pre>
+    <p class="small muted">A simple <code>name</code> becomes <code>&lt;name&gt;.__EDGE_ZONE__</code>; a dotted name is used as the FQDN. The response includes a one-time <code>root_password</code> when no SSH key is supplied.</p>
+  </section>
+
+  <section class="panel" id="catalog">
+    <h3>Catalog and metadata</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/meta</td><td>public</td><td>Version, public IP, edge zone, dashboards, auth scopes.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/healthz</td><td>public</td><td>Process health, QEMU availability, server/action counts.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/server_types</td><td>any key</td><td>Creatable server types with prices and included traffic.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/server_types/:id</td><td>any key</td><td>One type by numeric id or name.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/locations</td><td>any key</td><td>Locations available to this deployment.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/locations/:id</td><td>any key</td><td>One location.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/datacenters</td><td>any key</td><td>Datacenters and their supported types.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/datacenters/:id</td><td>any key</td><td>One datacenter.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/images</td><td>any key</td><td>Boot images. Optional <code>?type=system</code>.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/images/:id</td><td>any key</td><td>One image by numeric id or name.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/pricing</td><td>any key</td><td>Prices in EUR, net and gross, with VAT.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/apps</td><td>any key</td><td>Deployable app presets with image, recommended size, category and port. Optional <code>?category=</code>.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/apps/:id</td><td>any key</td><td>One app by id or name.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" id="apps">
+    <h3>Apps</h3>
+    <p>An app is a Hetzner-Cloud-style deployment preset: it names a service to install on the new server and supplies the installer. It is separate from a template (the machine: vCPU/RAM/disk/image) and can be combined with one. Pass <code>"app": "&lt;id&gt;"</code> to <code>POST /v1/servers</code>; the create response includes the server's <code>app</code> block. The server keeps its app selection in <code>labels["cj.io/app"]</code> and the <code>app</code> field of every server response.</p>
+    <p>The catalog ships 20 apps, including <code>wordpress</code>, <code>codx-junior</code>, <code>nextcloud</code>, <code>gitea</code>, <code>gitlab</code>, <code>grafana</code>, <code>portainer</code>, <code>static-website</code>, <code>nodejs-website</code>, <code>python-website</code>, <code>docker</code>, <code>postgresql</code>, <code>redis</code> and <code>dsh</code>. List the exact set with <code>GET /v1/apps</code>.</p>
+    <p><strong>The DSH app</strong> (<code>"app": "dsh"</code>) installs DeepSeek Harness, puts nginx in front of it on <strong>port 80</strong> and lets DSH authenticate the browser with its own one-time process token. nginx has no HTTP basic auth; its site forwards directly to the loopback listener. The usage output contains the tokenized DSH launch URL. The service is bound to loopback: nginx is the only process listening on port 80.</p>
+    <p>Installers are generated by the control plane and run once on first boot from the NoCloud vendor-data, separately from the tenant <code>user_data</code>. They write <code>/var/lib/cj-app/state</code>, <code>/var/lib/cj-app/usage</code> and <code>/var/lib/cj-app/install.log</code>. The control plane reads those files through qemu-guest-agent and persists the usage and log in SQLite. The installer output is never left only in the guest: it stays reviewable after a reboot, a controller restart or deletion of the server.</p>
+    <pre><code>GET /v1/servers/12/app
+GET /v1/servers/12
+
+# server.app.deployment on the detail response:
+# {
+#   "id": 1, "app_id": "dsh", "app_name": "DeepSeek Harness (DSH)",
+#   "status": "succeeded",            // pending | running | succeeded | failed
+#   "usage": "URL: https://...\nDSH launch URL (contains the one-time process token): ...",
+#   "output": "...installer log...", "log": "...installer log...",
+#   "created": "...", "updated": "...", "finished": "..."
+# }</code></pre>
+    <p class="small muted">A deployment is marked <code>failed</code> if the installer exits non-zero, the server is deleted, or it does not finish within the timeout (default 30 minutes, <code>CJ_APP_INSTALL_TIMEOUT_MS</code>). A stopped server keeps its deployment pending; the collector resumes on power-on. Rebuilding a server starts a new deployment row and keeps the older records.</p>
+    <p>Apps are editable data. The console <a href="/dashboard/apps">Apps page</a> can create, edit and delete them; the <code>/admin/apps</code> endpoints do the same. The 20 defaults are seeded once, then operators own the rows. Deleting is a soft delete: running servers keep the captured installer and history, while the app disappears from <code>/v1/apps</code> and the create form.</p>
+  </section>
+
+  <section class="panel" id="types">
+    <h3>Available server types</h3>
+    <p>Loaded live from this deployment's <a href="/v1/meta">/v1/meta</a>. Built-in types and admin-defined templates are both valid <code>server_type</code> values for <code>POST /v1/servers</code>. A template also supplies its OS image, location and cloud-init unless the create request overrides them.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Type</th><th>vCPU</th><th>RAM</th><th>Disk</th><th>CPU</th><th>From / month</th><th>OS image</th><th>Location</th><th>Status</th></tr></thead>
+        <tbody id="server-type-rows">
+          <tr><td colspan="9" class="muted">Loading server types…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted">Prices are gross, from <code>/v1/pricing</code>. Templates intentionally carry no list price; their specs are the contract. ARM/CAX types, when present, are catalog-only on this x86 node: creating one answers <code>409 resource_unavailable</code>. Operators can delete types they do not sell.</p>
+    <h4>Editing and deleting types</h4>
+    <p>Operators can edit a built-in type or delete it from the catalog with the <a href="#admin-api">admin API</a> (or the Server types page in the dashboard). Edits affect future launches; an existing server keeps the CPU/RAM/disk snapshot it was created with. Deleting hides the type from <code>/v1/server_types</code> and rejects new creations, but existing servers keep running and still report the type.</p>
+    <pre><code># edit settings (price is monthly gross, EUR)
+curl -s -b cookies -X PUT __ADMIN_BASE__/admin/server-types/2 \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"cs2","description":"CS2","cores":2,"memory":4,"disk":80,
+       "storage_type":"local","cpu_type":"shared","architecture":"x86",
+       "price_monthly_gross":7.00,"deprecated":false}'
+
+# hide a type from new launches
+curl -s -b cookies -X DELETE __ADMIN_BASE__/admin/server-types/2</code></pre>
+  </section>
+
+  <section class="panel" id="servers">
+    <h3>Servers</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers</td><td>any key</td><td>List servers. Filters: <code>status</code> (repeatable), <code>name</code>, <code>label_selector</code>, <code>sort=id|name|created</code>, <code>page</code>, <code>per_page</code>.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/servers</td><td>read-write</td><td>Create a server. Returns <code>{ server, action, next_actions, root_password }</code>.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id</td><td>any key</td><td>One server by id or name, with datacenter detail.</td></tr>
+          <tr><td><span class="method put">PUT</span></td><td class="mono">/v1/servers/:id</td><td>read-write</td><td>Rename a server or replace its labels.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/v1/servers/:id</td><td>read-write</td><td>Delete a server. Volumes survive; the root disk does not. Returns an action.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id/actions</td><td>any key</td><td>Action history for one server.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id/metrics</td><td>any key</td><td>CPU and disk time series; see <a href="#metrics">Metrics</a>.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id/app</td><td>any key</td><td>The server's app, usage output and every retained deployment log.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h4>Server action commands</h4>
+    <p>All are <code>POST</code>, require read-write, and return <code>{ action }</code> with progress:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Path suffix</th><th>Body</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">/actions/poweron</td><td class="mono">{}</td><td>Boot an off server, wait for SSH.</td></tr>
+          <tr><td class="mono">/actions/poweroff</td><td class="mono">{}</td><td>Force QEMU off.</td></tr>
+          <tr><td class="mono">/actions/shutdown</td><td class="mono">{}</td><td>Graceful ACPI shutdown.</td></tr>
+          <tr><td class="mono">/actions/reboot</td><td class="mono">{}</td><td>Reset the guest (<code>system_reset</code>) and wait for SSH to answer again. The QEMU process keeps running, so QEMU uptime does not reset.</td></tr>
+          <tr><td class="mono">/actions/reset</td><td class="mono">{}</td><td>Same hard reset as <code>reboot</code>.</td></tr>
+          <tr><td class="mono">/actions/power_cycle</td><td class="mono">{}</td><td>Graceful shutdown, then a fresh QEMU start from the current launch arguments (also re-creates a missing <code>qga.sock</code>).</td></tr>
+          <tr><td class="mono">/actions/rebuild</td><td class="mono">{"image":"ubuntu-24.04"}</td><td>Rebuild the root disk from an image.</td></tr>
+          <tr><td class="mono">/actions/resize</td><td class="mono">{"server_type":"__DEFAULT_SERVER_TYPE__"}</td><td>Change vCPU/RAM and restart. The disk is kept (never shrunk).</td></tr>
+          <tr><td class="mono">/actions/change_protection</td><td class="mono">{"delete":true,"rebuild":false}</td><td>Toggle delete/rebuild protection.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note warn">The public IPv4 is shared by the edge. Identify a machine by <code>id</code> or <code>name</code>, never by IP. <code>name</code> with a dot is the FQDN; otherwise it is <code>&lt;name&gt;.__EDGE_ZONE__</code>.</div>
+  </section>
+
+  <section class="panel" id="actions">
+    <h3>Actions</h3>
+    <p>Every mutation is an action that moves <code>running → success|error</code> with a <code>progress</code> percentage. Poll it or list the feed:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/actions</td><td>any key</td><td>All actions, newest first. Filter with repeatable <code>status</code>.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/actions/:id</td><td>any key</td><td>One action, including <code>error.code</code> and <code>error.message</code>.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id/actions</td><td>any key</td><td>Actions scoped to a server.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <pre><code>{
+  "action": {
+    "id": 12,
+    "command": "create_server",
+    "status": "success",
+    "progress": 100,
+    "started": "2026-12-12T10:00:00Z",
+    "finished": "2026-12-12T10:00:41Z",
+    "resources": [{ "id": 5, "type": "server" }],
+    "error": null
+  }
+}</code></pre>
+  </section>
+
+  <section class="panel" id="metrics">
+    <h3>Metrics</h3>
+    <pre><code>GET /v1/servers/:id/metrics?type=cpu&amp;type=disk&amp;start=...&amp;end=...&amp;step=60
+Authorization: Bearer $CJ_TOKEN</code></pre>
+    <p>The response matches the Hetzner metrics shape: <code>metrics.time_series</code> maps series names to <code>[[timestamp, "value"], ...]</code>. On this cloud, <code>type=memory</code> adds <code>memory</code> (guest used MiB), <code>memory.available</code> and <code>memory.total</code>, read inside the VM with qemu-guest-agent. Guest CPU comes from the same agent's <code>/proc/stat</code>; process series are sampled every minute and guest RAM is refreshed every five minutes by default.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Series</th><th>Unit</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">cpu</td><td>% of one vCPU</td><td>Guest CPU via qemu-guest-agent, falling back to the QEMU process when no guest reading exists. Multiply by the server's vCPU count for whole-VM saturation.</td></tr>
+          <tr><td class="mono">disk.0.bandwidth.read</td><td>bytes/s</td><td>QEMU process read rate.</td></tr>
+          <tr><td class="mono">disk.0.bandwidth.write</td><td>bytes/s</td><td>QEMU process write rate.</td></tr>
+          <tr><td class="mono">network.0.*</td><td>—</td><td>Omitted, not zero-filled: QEMU user-mode networking exposes no per-guest counters.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted">Defaults: <code>start = end - 30 min</code>, <code>end = now</code>, <code>step = 60 s</code>. History is retained for 24 h on this host. Missing series mean "no data", never "idle".</p>
+  </section>
+
+  <section class="panel" id="volumes">
+    <h3>Volumes</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/volumes</td><td>any key</td><td>List volumes. Supports <code>label_selector</code> and pagination.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/volumes</td><td>read-write</td><td>Create a qcow2 volume, optionally attached to a server.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/volumes/:id</td><td>any key</td><td>One volume.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/v1/volumes/:id</td><td>read-write</td><td>Delete an unattached volume.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/volumes/:id/actions/attach</td><td>read-write</td><td>Body: <code>{"server": 5}</code>.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/volumes/:id/actions/detach</td><td>read-write</td><td>Detach from its server.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/volumes/:id/actions/resize</td><td>read-write</td><td>Body: <code>{"size": 40}</code>. Volumes only grow.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" id="keys">
+    <h3>SSH keys</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/ssh_keys</td><td>any key</td><td>List keys. Supports <code>label_selector</code> and pagination.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/ssh_keys</td><td>read-write</td><td>Body: <code>{"name":"deploy","public_key":"ssh-ed25519 AAAA..."}</code>.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/ssh_keys/:id</td><td>any key</td><td>One key by id or name.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/v1/ssh_keys/:id</td><td>read-write</td><td>Delete a key.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted">Pass key ids or names in <code>ssh_keys</code> when creating a server. With keys, SSH is key-only on the edge IP at the port in the <code>cj.io/ssh-port</code> label; without keys, SSH stays on the host loopback and the create response carries a one-time root password.</p>
+  </section>
+
+  <section class="panel" id="admin-api">
+    <h3>Admin API</h3>
+    <p>The admin API is separate from the Hetzner-compatible tenant contract. It uses the browser session from <a href="/login">/login</a>, or an API key with <code>role=admin</code>; mutations additionally need <code>scope=write</code>. User keys answer <code>403 forbidden</code>.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Method</th><th>Path</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/server-types</td><td>All built-in types, including deleted ones, with usage and override state.</td></tr>
+          <tr><td><span class="method put">PUT</span></td><td class="mono">/admin/server-types/:id</td><td>Edit name, description, vCPU, RAM, disk, storage, CPU type, architecture, price, deprecated.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/admin/server-types/:id</td><td>Soft-delete: hides the type from <code>/v1</code> and new launches.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/server-types/:id/restore</td><td>Undo a soft delete and show the type again.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/shares</td><td>Named host shares (name → host path) and mount counts.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/shares</td><td>Define a share. Body: <code>name</code>, <code>host_path</code>, optional <code>description</code>, <code>create</code>.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/admin/shares/:id</td><td>Delete a share; refused while it has mounts.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/share-mounts</td><td>List mounts with server, share, subfolder, guest path, mode and tag.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/share-mounts</td><td>Mount a share/subfolder on a server. Body: <code>server</code>, <code>share</code>, <code>subpath</code>, <code>mount_point</code>, <code>readonly</code>, optional <code>tag</code>, <code>create</code>.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/admin/share-mounts/:id</td><td>Remove a mount; restarts the server if it is running.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/routes</td><td>Custom edge routes plus the automatic server hostname routes.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/routes</td><td>Associate a hostname/path with a server. Body: <code>server</code>, <code>hostname</code>, <code>path_prefix</code>, <code>target_port</code>, <code>priority</code>, <code>enabled</code>.</td></tr>
+          <tr><td><span class="method put">PUT</span></td><td class="mono">/admin/routes/:id</td><td>Edit a route. Traefik changes live for port 80; other ports restart the server.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/admin/routes/:id</td><td>Remove a route and withdraw its Traefik router.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/traefik/config</td><td>Read-only preview of the generated Traefik dynamic configuration.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/apps</td><td>App catalog for editing, with server usage counts. <code>include_deleted=1</code> includes soft-deleted apps.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/apps/:id</td><td>One app including its installer script.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/apps</td><td>Create an app. Body: <code>name</code>, optional <code>id</code>, <code>category</code>, <code>description</code>, <code>image</code>, <code>port</code>, <code>cpus</code>/<code>memory</code>/<code>disk</code>, <code>website</code>, <code>documentation</code>, <code>script</code>.</td></tr>
+          <tr><td><span class="method put">PUT</span></td><td class="mono">/admin/apps/:id</td><td>Edit an app; omitted fields keep their stored value. The id is immutable.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/admin/apps/:id</td><td>Soft-delete an app. Existing servers keep the installer script they were built with.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/app-deployments</td><td>All retained app deployment logs, newest first. Filters: <code>server</code>, <code>app</code>, <code>status</code>, <code>limit</code>; <code>include_output=0</code> omits the log.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/app-deployments/:id</td><td>One deployment with its full installer log and usage output.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/servers/:id/app</td><td>The same app projection for a server, including earlier deployments.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/api-keys</td><td>List keys (prefix, role, scope, last use).</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/api-keys</td><td>Mint a key. Session only. Body: <code>name</code>, <code>role</code> (<code>user</code>/<code>admin</code>), <code>scope</code> (<code>read</code>/<code>write</code>).</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/admin/api-keys/:id</td><td>Revoke a key. Session only.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/host-shares</td><td><code>410 deprecated</code>. Use <code>/admin/shares</code> and <code>/admin/share-mounts</code>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h4>Server type updates</h4>
+    <p><code>PUT /admin/server-types/:id</code> accepts <code>name</code>, <code>description</code>, <code>cores</code>, <code>memory</code> (GB), <code>disk</code> (GB), <code>storage_type</code> (<code>local</code>/<code>network</code>), <code>cpu_type</code> (<code>shared</code>/<code>dedicated</code>), <code>architecture</code> (<code>x86</code>/<code>arm</code>), <code>price_monthly_gross</code> and <code>deprecated</code>. The name must not collide with another type or template. Deleting is a soft delete; <code>GET /admin/server-types</code> still lists it with <code>deleted: true</code>.</p>
+  </section>
+
+  <section class="panel" id="shares">
+    <h3>Host shares and mounts</h3>
+    <p>A <strong>share</strong> is a named host directory (for example <code>share</code> → <code>/home/share</code>). A <strong>mount</strong> attaches a share, or a subfolder of it, to one server at a guest path with a mode. Both are admin-only; tenants never see them.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Method</th><th>Path</th><th>Body / result</th></tr></thead>
+        <tbody>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/shares</td><td><code>{"name":"share","host_path":"/home/share","description":"shared data"}</code> → share</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/share-mounts</td><td><code>{"server":5,"share":"share","subpath":"","mount_point":"/share","readonly":true}</code> → mount + action</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/share-mounts</td><td><code>{"server":9,"share":"share","subpath":"project-a","mount_point":"/project-a","readonly":false}</code> → mount + action</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h4>Rules</h4>
+    <ul>
+      <li>Allowed roots: <code>/home/share</code>, <code>/tmp/cj-shares</code>, <code>/srv/cj-shares</code> (<code>CJ_HOST_SHARES_ROOTS</code>). Paths are realpath-checked and cannot escape a root through <code>..</code> or symlinks.</li>
+      <li><code>subpath</code> is relative and must stay inside the share; <code>mount_point</code> is absolute and cannot hide a system directory (<code>/etc</code>, <code>/usr</code>, <code>/var</code>, <code>/home</code>, …).</li>
+      <li><code>readonly</code> defaults to <code>true</code>; send <code>false</code> for read-write.</li>
+      <li><code>tag</code> defaults to the share name plus the subfolder; it must be unique per server and not <code>cjconfig</code>.</li>
+      <li>Adding or removing a mount restarts that server, then the guest <code>cj-shares.service</code> mounts everything from the per-server config share. Mounts use <code>cache=none</code>.</li>
+      <li>9p is not a clustered filesystem: concurrent writers to the same file can lose writes. Use it for config, assets and exchange folders, not a database.</li>
+    </ul>
+    <p class="small muted">The old per-server <code>/admin/host-shares</code> endpoint is deprecated and answers <code>410</code>. Use the named share and mount endpoints above.</p>
+  </section>
+
+  <section class="panel" id="routes">
+    <h3>Edge routes</h3>
+    <p>There is one public IP, so every server is reached through Traefik by hostname. Each server already has an <strong>automatic</strong> route: <code>Host(&lt;server hostname&gt;)</code> → the server's guest port 80. Custom routes add more hostnames and path prefixes for the same IP, associated with one server:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Use</th><th>Body</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td>Second domain</td><td><code>{"server":5,"hostname":"app.example.com","path_prefix":"/","target_port":80}</code></td><td><code>https://app.example.com/</code> → server 5:80</td></tr>
+          <tr><td>Subpath</td><td><code>{"server":5,"hostname":"demo.__EDGE_ZONE__","path_prefix":"/api","target_port":80}</code></td><td><code>https://demo.__EDGE_ZONE__/api</code> → server 5</td></tr>
+          <tr><td>Other port</td><td><code>{"server":9,"hostname":"demo-8080.__EDGE_ZONE__","path_prefix":"/","target_port":8080}</code></td><td><code>https://demo-8080…/</code> → guest :8080</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h4>Rules</h4>
+    <ul>
+      <li>The hostname must be a valid DNS name and its DNS record must point at the edge IP. TLS is terminated at the edge with the existing ACME resolver, so the certificate is issued on first request.</li>
+      <li><code>path_prefix</code> starts with <code>/</code>; <code>/</code> means the whole host. A longer path has a higher default priority (1000) than the automatic hostname route (100), so it wins for that prefix.</li>
+      <li><code>target_port</code> defaults to <code>80</code>. Port 80 uses the server's existing HTTP forward and applies live. Any other port needs a QEMU host-forward, so the server restarts and a host port is allocated automatically.</li>
+      <li>The hostname cannot be the admin host, the Traefik host, or another server's hostname at path <code>/</code>. Same host + path is rejected as a duplicate.</li>
+      <li><code>enabled: false</code> withdraws the router without deleting the row.</li>
+      <li>The application inside the guest must listen on the chosen <code>target_port</code> on all interfaces.</li>
+    </ul>
+    <p class="small muted">Operators can manage routes in <a href="/dashboard/routes">Dashboard → Routes</a>, and inspect the generated file at <code>GET /admin/traefik/config</code>. The edge keeps the file in sync; do not edit <code>cj-cloud.yaml</code> by hand.</p>
+  </section>
+
+  <section class="panel" id="errors">
+    <h3>Errors</h3>
+    <p>Every error uses the same shape:</p>
+    <pre><code>{ "error": { "code": "invalid_input", "message": "unknown server_type", "details": null } }</code></pre>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Status</th><th>Code</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">400</td><td class="mono">invalid_input</td><td>Bad JSON, missing field, invalid name/size/type.</td></tr>
+          <tr><td class="mono">401</td><td class="mono">unauthorized</td><td>Missing, revoked or unknown Bearer token.</td></tr>
+          <tr><td class="mono">403</td><td class="mono">insufficient_scope</td><td>A read-only key attempted a mutation.</td></tr>
+          <tr><td class="mono">403</td><td class="mono">forbidden</td><td>Cross-origin admin request.</td></tr>
+          <tr><td class="mono">404</td><td class="mono">not_found</td><td>Unknown resource or endpoint.</td></tr>
+          <tr><td class="mono">410</td><td class="mono">deprecated</td><td>An old endpoint was retired; the message names its replacement (for example <code>/admin/host-shares</code>).</td></tr>
+          <tr><td class="mono">409</td><td class="mono">conflict / uniqueness_error / resource_unavailable</td><td>Name collision, action already running, no free port, missing base image.</td></tr>
+          <tr><td class="mono">501</td><td class="mono">unsupported</td><td>Networks, firewalls, floating/primary IPs, load balancers, certificates, zones and placement groups are not implemented on this deployment.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" id="limits">
+    <h3>Limits and conventions</h3>
+    <ul>
+      <li><strong>Pagination:</strong> <code>page</code> (1-based) and <code>per_page</code> (1–50, default 25); responses carry <code>meta.pagination</code>.</li>
+      <li><strong>Labels:</strong> <code>label_selector=key=value,other!=value</code> on list endpoints that support it.</li>
+      <li><strong>Request bodies:</strong> JSON, at most 1 MiB. Cloud-init <code>user_data</code> is limited to 32 KiB.</li>
+      <li><strong>Idempotency:</strong> create requests are not idempotent; names are unique while active.</li>
+      <li><strong>SSH/HTTP:</strong> each server gets an edge HTTP port and an SSH port. The edge routes HTTPS by hostname, not by IP.</li>
+      <li><strong>Admin:</strong> <code>/dashboard</code> and <code>/admin/*</code> are the operator surface. They accept the browser session or an admin API key (write scope for mutations); user keys are refused with <code>403</code>. They are not part of the Hetzner-compatible <code>/v1</code> contract.</li>
+    </ul>
+  </section>
+
+  <footer>
+    __PRODUCT_NAME__ · <a href="/v1/meta">/v1/meta</a> · <a href="/healthz">/healthz</a> · <a href="/dashboard">admin dashboard</a>
+  </footer>
+</main>
+<script>
+// The catalog is deployment state, not documentation: read it from the public
+// meta endpoint instead of hardcoding the list of types/templates here.
+(async () => {
+  const tbody = document.getElementById('server-type-rows')
+  if (!tbody) return
+  const cell = (text, className = '') => {
+    const td = document.createElement('td')
+    td.textContent = text === null || text === undefined || text === '' ? '—' : String(text)
+    if (className) td.className = className
+    return td
+  }
+  try {
+    const response = await fetch('/v1/meta', { cache: 'no-store', headers: { Accept: 'application/json' } })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const payload = await response.json()
+    const types = Array.isArray(payload.server_types) ? payload.server_types : []
+    tbody.replaceChildren()
+    if (!types.length) {
+      const tr = document.createElement('tr')
+      const td = document.createElement('td')
+      td.colSpan = 9
+      td.className = 'muted'
+      td.textContent = 'No server types are available on this deployment.'
+      tr.append(td)
+      tbody.append(tr)
+      return
+    }
+    for (const type of types) {
+      const tr = document.createElement('tr')
+      const name = document.createElement('td')
+      const strong = document.createElement('strong')
+      strong.textContent = type.name
+      name.append(strong)
+      const id = document.createElement('div')
+      id.className = 'small muted'
+      id.textContent = `id ${type.id}${type.description ? ` · ${type.description}` : ''}`
+      name.append(id)
+      tr.append(name)
+      tr.append(cell(type.cores, 'mono'))
+      tr.append(cell(`${type.memory} GB`, 'mono'))
+      tr.append(cell(`${type.disk} GB`, 'mono'))
+      tr.append(cell([type.cpu_vendor, type.architecture].filter(Boolean).join(' · ') || type.cpu_type || 'shared'))
+      tr.append(cell(type.price_monthly_gross ? `€ ${Number(type.price_monthly_gross).toFixed(2)}` : '—', 'mono'))
+      tr.append(cell(type.image || 'choose at create', 'mono'))
+      tr.append(cell(type.location || 'choose at create', 'mono'))
+      tr.append(
+        cell(
+          type.available === false
+            ? 'unavailable on this node'
+            : type.template
+              ? 'template'
+              : 'available'
+        )
+      )
+      tbody.append(tr)
+    }
+  } catch (error) {
+    tbody.replaceChildren()
+    const tr = document.createElement('tr')
+    const td = document.createElement('td')
+    td.colSpan = 9
+    td.className = 'muted'
+    td.textContent = `Could not load the live catalog (${error.message}). Call /v1/server_types with an API key instead.`
+    tr.append(td)
+    tbody.append(tr)
+  }
+})()
+</script>
+</body>
+</html>

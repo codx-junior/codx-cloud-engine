@@ -1,0 +1,165 @@
+// The app catalog and its deployment log records.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-cloud-apps-'))
+process.env.CJ_CLOUD_DATA = dataDir
+process.env.CJ_CLOUD_TOKEN = 'cj_apps_test_token'
+
+const apps = await import('../lib/apps.mjs')
+const { db } = await import('../lib/db.mjs')
+const deployments = await import('../lib/appDeployments.mjs')
+
+test('the catalog ships 20 unique apps with valid installers', (t) => {
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  const list = apps.listApps()
+  assert.equal(list.length, 20)
+  assert.equal(new Set(list.map((app) => app.id)).size, 20)
+  assert.equal(new Set(list.map((app) => app.name)).size, 20)
+  for (const id of ['dsh', 'wordpress', 'codx-junior', 'static-website', 'nodejs-website', 'python-website', 'postgresql', 'redis']) {
+    assert.ok(apps.findApp(id), `missing app ${id}`)
+  }
+  assert.ok(apps.findApp('WordPress'))
+  assert.equal(apps.findApp('not-an-app'), null)
+  for (const app of list) {
+    assert.equal(app.image, 'ubuntu-24.04')
+    assert.ok(app.description.length > 10)
+    assert.ok(Number.isInteger(app.defaults.cpus) && app.defaults.cpus > 0)
+    assert.ok(Number.isInteger(app.defaults.memory) && app.defaults.memory > 0)
+    assert.ok(Number.isInteger(app.defaults.disk) && app.defaults.disk > 0)
+    if (app.port !== null) assert.equal(app.port, 80)
+
+    const script = apps.installScript(app, { hostname: 'demo.vm.example.test' })
+    assert.match(script, /^#!\/bin\/bash/, app.id)
+    assert.match(script, /APP_DIR=\/var\/lib\/cj-app/, app.id)
+    assert.match(script, /USAGE_FILE=\$APP_DIR\/usage/, app.id)
+    assert.match(script, /STATE_FILE=\$APP_DIR\/state/, app.id)
+    assert.match(script, /fail|failed|finish/, app.id)
+    assert.match(script, /cat > "\$USAGE_FILE"/, `${app.id} must output usage`)
+    // Every generated installer must at least parse as bash.
+    fs.writeFileSync(path.join(dataDir, `installer-${app.id}.sh`), script)
+    const syntax = spawnSync('bash', ['-n', path.join(dataDir, `installer-${app.id}.sh`)], { encoding: 'utf8' })
+    assert.equal(syntax.status, 0, `${app.id}: ${syntax.stderr}`)
+    if (app.port === 80) assert.match(script, /systemctl disable --now cj-landing\.service/, app.id)
+    else assert.match(script, /does not take over port 80/, app.id)
+  }
+})
+
+test('the DSH app listens on port 80 behind nginx and uses the DSH process token', (t) => {
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  const app = apps.findApp('dsh')
+  assert.equal(app.port, 80)
+  const script = apps.installScript(app, { hostname: 'harness.vm.example.test' })
+  assert.match(script, /@deepseek-ai\/dsh/)
+  assert.match(script, /dsh --profile web --no-open --host 127\.0\.0\.1 --port 3080/)
+  assert.match(script, /--trusted-host \$CJ_HOSTNAME --public-url https:\/\/\$CJ_HOSTNAME\//)
+  assert.match(script, /listen 80 default_server;/)
+  assert.match(script, /proxy_pass http:\/\/127\.0\.0\.1:3080;/)
+  assert.doesNotMatch(script, /auth_basic/)
+  assert.doesNotMatch(script, /htpasswd/)
+  assert.doesNotMatch(script, /Basic auth username/)
+  assert.match(script, /dsh web:/)
+  assert.match(script, /DSH launch URL\s*\(contains the one-time process token\): \$LAUNCH_URL/)
+  assert.match(script, /DSH authenticates with its process token/)
+  // The nginx package can start with its default site before the app config is
+  // written; reload makes the generated site effective without a reboot.
+  assert.match(script, /systemctl enable --now nginx/)
+  assert.match(script, /systemctl reload nginx/)
+  assert.doesNotMatch(script, /listen 3080/)
+  const cloudInit = apps.appCloudInit(app, { hostname: 'harness.vm.example.test' })
+  assert.equal(cloudInit.file.path, '/usr/local/sbin/cj-app-install')
+  assert.equal(cloudInit.file.encoding, 'b64')
+  assert.deepEqual(cloudInit.run, ['/usr/local/sbin/cj-app-install'])
+  assert.equal(Buffer.from(cloudInit.file.content, 'base64').toString('utf8'), script)
+  assert.equal(apps.appJson(app).port, 80)
+  assert.equal(apps.appJson(app).image.name, 'ubuntu-24.04')
+})
+
+test('apps can be created, edited and removed through the catalog layer', (t) => {
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  const before = apps.listApps().length
+  const created = apps.createApp({
+    id: 'custom-app',
+    name: 'Custom App',
+    category: 'Test',
+    description: 'custom deployment',
+    image: 'ubuntu-24.04',
+    port: 80,
+    defaults: { cpus: 1, memory: 2, disk: 20 },
+    website: 'https://example.test',
+    documentation: '',
+    script: 'echo "custom installer"\ncat > "$USAGE_FILE" <<EOF\nURL: https://$CJ_HOSTNAME/\nEOF',
+  })
+  assert.equal(created.id, 'custom-app')
+  assert.equal(created.builtin, false)
+  assert.equal(apps.listApps().length, before + 1)
+  assert.ok(apps.findActiveApp('custom-app'))
+  assert.equal(apps.findActiveApp('Custom App')?.id, 'custom-app')
+  assert.equal(apps.appNameConflict('Custom App'), true)
+  const updated = apps.updateApp('custom-app', {
+    ...created,
+    name: 'Custom App 2',
+    description: 'edited',
+    defaults: { cpus: 2, memory: 4, disk: 40 },
+  })
+  assert.equal(updated.name, 'Custom App 2')
+  assert.equal(updated.description, 'edited')
+  assert.equal(updated.defaults.memory, 4)
+  assert.equal(apps.appNameConflict('Custom App 2', 'custom-app'), false)
+  const removed = apps.deleteApp('custom-app')
+  assert.equal(removed.deleted, true)
+  assert.equal(apps.findActiveApp('custom-app'), null)
+  assert.ok(apps.findApp('custom-app'), 'deleted apps stay resolvable for old servers')
+  assert.equal(apps.listApps().length, before)
+  assert.equal(apps.listApps({ includeDeleted: true }).length, before + 1)
+  assert.equal(apps.appUsage('custom-app'), 0)
+})
+
+test('app deployment usage and logs are retained in SQLite', (t) => {
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  const at = new Date().toISOString()
+  const info = db
+    .prepare(
+      `insert into servers
+        (project_id, name, hostname, status, server_type_id, image_id, image_name, location_id, datacenter_id,
+         cpus, memory, disk, http_port, ssh_port, labels, app_id, app_name, created, updated)
+       values (1, 'app-1', 'app-1.vm.example.test', 'running', 1, 1, 'ubuntu-24.04', 1, 1,
+               1, 2, 20, 20001, 25001, '{}', 'dsh', 'DeepSeek Harness (DSH)', ?, ?)`
+    )
+    .run(at, at)
+  const serverId = Number(info.lastInsertRowid)
+  const deployment = deployments.createDeployment({ serverId, app: apps.findApp('dsh') })
+  assert.equal(deployment.status, 'pending')
+  assert.equal(deployments.latestDeployment(serverId).id, deployment.id)
+  // Simulate the collector's write. The real path is covered by the API tests
+  // and uses the guest agent.
+  db.prepare(
+    "update server_app_deployments set status = 'succeeded', usage = ?, output = ?, finished = ?, updated = ? where id = ?"
+  ).run('DSH launch URL (contains the one-time process token): https://app-1.vm.example.test/?token=secret', 'installer output', at, at, deployment.id)
+
+  const report = deployments.serverAppJson(serverId, { includeLog: true, includeHistory: true })
+  assert.equal(report.id, 'dsh')
+  assert.equal(report.deployment.status, 'succeeded')
+  assert.match(report.deployment.usage, /token=secret/)
+  assert.equal(report.deployment.output, 'installer output')
+  assert.equal(report.deployment.log, 'installer output')
+  assert.equal(report.deployments.length, 1)
+  // Lists omit the installer output and stay small.
+  const light = deployments.serverAppJson(serverId)
+  assert.equal(light.deployment.output, undefined)
+  assert.equal(light.deployment.usage.includes('secret'), true)
+
+  // Soft-deleting the server keeps the log reviewable.
+  db.prepare('update servers set deleted_at = ?, status = ? where id = ?').run(at, 'deleting', serverId)
+  const all = deployments.listAllDeployments({ serverId })
+  assert.equal(all.length, 1)
+  assert.equal(all[0].output, 'installer output')
+  assert.equal(deployments.listAllDeployments({ appId: 'dsh' }).length, 1)
+  assert.equal(deployments.listAllDeployments({ appId: 'wordpress' }).length, 0)
+  assert.equal(deployments.deploymentJson(all[0]).log, 'installer output')
+  assert.equal(deployments.deploymentJson(all[0], { includeOutput: false }).output, undefined)
+})

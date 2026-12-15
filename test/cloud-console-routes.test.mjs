@@ -1,0 +1,647 @@
+// The console's public contract: every dashboard section is a real path, the
+// assets load behind the session, and the monitoring API answers with the
+// shapes the SPA expects. This boots the real server against a temporary data
+// directory, so it covers the router and the auth wall together.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const CLOUD = ROOT
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+async function waitFor(url, timeoutMs = 60000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url)
+      if (response.ok) return response
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  throw new Error(`server did not answer at ${url}`)
+}
+
+test('dashboard sections, console assets and monitoring API are routed', { timeout: 120000 }, async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-cloud-routes-'))
+  const port = await freePort()
+  const localPort = await freePort()
+  const denyPort = await freePort()
+  const logs = []
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: CLOUD,
+    env: {
+      ...process.env,
+      CJ_CLOUD_DATA: dataDir,
+      CJ_CLOUD_BIND: '127.0.0.1',
+      CJ_CLOUD_PORT: String(port),
+      CJ_CLOUD_LOCAL_PORT: String(localPort),
+      CJ_CLOUD_DENY_PORT: String(denyPort),
+      CJ_CLOUD_TRAEFIK_ROUTES: path.join(dataDir, 'cj-cloud.yaml'),
+      CJ_CLOUD_PUBLIC_IP: '203.0.113.10',
+      CJ_CLOUD_EDGE_ZONE: 'vm.example.test',
+      CJ_CLOUD_HOST: 'cloud.example.test',
+      CJ_TRAEFIK_HOST: 'traefik.cloud.example.test',
+      CJ_COOKIE_DOMAIN: 'cloud.example.test',
+      CJ_TRAEFIK_DASHBOARD_URL: 'https://traefik.cloud.example.test/dashboard/',
+      CJ_HOST_SHARES_ROOTS: path.join(dataDir, 'shares'),
+      CJ_ADMIN_PASSWORD: 'test-admin-password',
+      CJ_SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      CJ_CLOUD_TOKEN: 'cj_test_token',
+      CJ_NETDATA_URL: 'http://127.0.0.1:1',
+      CJ_TRAFFIC_COLLECT: '0',
+      CJ_GEOIP_DB: path.join(dataDir, 'missing-geoip.mmdb'),
+      CJ_NETDATA_TIMEOUT_MS: '200',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  child.stdout.on('data', (chunk) => logs.push(String(chunk)))
+  child.stderr.on('data', (chunk) => logs.push(String(chunk)))
+  t.after(async () => {
+    child.kill('SIGTERM')
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 3000)
+      child.once('exit', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+    fs.rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  const base = `http://127.0.0.1:${port}`
+  await waitFor(`${base}/healthz`)
+
+  const anonymous = await fetch(`${base}/dashboard/servers`, { redirect: 'manual' })
+  assert.equal(anonymous.status, 302)
+  assert.match(anonymous.headers.get('location') || '', /^\/login\?next=%2Fdashboard%2Fservers$/)
+
+  const loginPage = await (await fetch(`${base}/login?next=/dashboard/servers`)).text()
+  assert.match(loginPage, /name="next" value="\/dashboard\/servers"/)
+
+  const login = await fetch(`${base}/login`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'password=test-admin-password&next=%2Fdashboard%2Fservers',
+  })
+  assert.equal(login.status, 302)
+  assert.equal(login.headers.get('location'), '/dashboard/servers')
+  const setCookie = login.headers.get('set-cookie') || ''
+  const cookie = setCookie.split(';')[0]
+  assert.match(cookie, /^cj_admin=/)
+  assert.match(setCookie, /Domain=cloud\.example\.test/)
+  assert.doesNotMatch(setCookie, /Domain=\.?example\.test/)
+
+  const withSession = (url, options = {}) => fetch(url, { ...options, headers: { Cookie: cookie, ...(options.headers || {}) } })
+
+  for (const section of ['/dashboard', '/dashboard/servers', '/dashboard/apps', '/dashboard/server-types', '/dashboard/templates', '/dashboard/volumes', '/dashboard/shares', '/dashboard/analytics', '/dashboard/security', '/dashboard/docs', '/dashboard/actions', '/dashboard/api-keys', '/dashboard/traefik', '/dashboard/nope']) {
+    const response = await withSession(`${base}${section}`)
+    assert.equal(response.status, 200, section)
+    const body = await response.text()
+    assert.match(body, /id="view"/, section)
+    assert.match(body, /\/console\/app\.js/, section)
+    assert.match(body, /\/console\/favicon\.svg/, section)
+  }
+
+  const shell = await (await withSession(`${base}/dashboard/server-types`)).text()
+  assert.match(shell, /data-nav="server-types"/)
+  assert.match(shell, /data-nav="apps"/)
+  assert.match(shell, /data-nav="analytics"/)
+  assert.match(shell, /data-nav="security"/)
+  // The SSH console advertises its copy-on-select feedback in the header.
+  assert.match(shell, /id="terminalCopied"[^>]*role="status"/)
+
+  const app = await withSession(`${base}/console/app.js`)
+  assert.equal(app.status, 200)
+  assert.match(app.headers.get('content-type') || '', /text\/javascript/)
+  const appSource = await app.text()
+  assert.match(appSource, /\/dashboard\/servers\/\$\{/)
+  assert.match(appSource, /admin\/monitoring\/overview/)
+  assert.match(appSource, /admin\/api-keys/)
+  assert.match(appSource, /admin\/templates/)
+  assert.match(appSource, /admin\/app-deployments/)
+  assert.match(appSource, /admin\/apps/)
+  assert.match(appSource, /data-app-new/)
+  assert.match(appSource, /data-app-edit/)
+  assert.match(appSource, /data-app-delete/)
+  assert.match(appSource, /admin\/analytics\/traffic/)
+  assert.match(appSource, /world-map\.js/)
+  assert.match(appSource, /admin\/security\/rules/)
+  // Selecting terminal output copies it and flashes the badge.
+  assert.match(appSource, /onSelectionChange/)
+  assert.match(appSource, /copyTerminalSelection/)
+  assert.match(appSource, /flashTerminalCopied/)
+  assert.match(appSource, /writeClipboardText/)
+
+  const anonymousAsset = await fetch(`${base}/console/app.js`)
+  assert.equal(anonymousAsset.status, 401)
+
+  const mapAsset = await withSession(`${base}/console/world-map.js`)
+  assert.equal(mapAsset.status, 200)
+  assert.match(await mapAsset.text(), /WORLD_PATHS/)
+  assert.equal((await fetch(`${base}/console/world-map.js`)).status, 401)
+
+  // These are the only public console assets: /docs and /login show the logo and
+  // favicon without a session, and a social crawler fetches the Open Graph card
+  // with no cookie. app.js stays gated (asserted above).
+  for (const [asset, type] of [
+    ['/console/logo.svg', /image\/svg\+xml/],
+    ['/console/favicon.svg', /image\/svg\+xml/],
+    ['/console/favicon-32.png', /image\/png/],
+    ['/console/social-card.png', /image\/png/],
+  ]) {
+    const response = await fetch(`${base}${asset}`)
+    assert.equal(response.status, 200, asset)
+    assert.match(response.headers.get('content-type') || '', type, asset)
+  }
+  const logoSvg = await (await fetch(`${base}/console/logo.svg`)).text()
+  assert.match(logoSvg, /Cloud Within/)
+  const socialCard = Buffer.from(await (await fetch(`${base}/console/social-card.png`)).arrayBuffer())
+  assert.equal(socialCard.readUInt32BE(16), 1200, 'social card width')
+  assert.equal(socialCard.readUInt32BE(20), 630, 'social card height')
+  const loginHtml = await (await fetch(`${base}/login`)).text()
+  assert.match(loginHtml, /name="robots" content="noindex/)
+  assert.match(loginHtml, /src="\/console\/logo\.svg"/)
+  assert.match(loginHtml, /href="\/console\/favicon\.svg"/)
+
+  // xterm.js is served from node_modules behind the session; the SPA imports
+  // these exact paths, so a missing dependency must show up here.
+  for (const [asset, type] of [
+    ['/console/vendor/xterm.mjs', /text\/javascript/],
+    ['/console/vendor/addon-fit.mjs', /text\/javascript/],
+    ['/console/vendor/xterm.css', /text\/css/],
+  ]) {
+    const response = await withSession(`${base}${asset}`)
+    assert.equal(response.status, 200, asset)
+    assert.match(response.headers.get('content-type') || '', type, asset)
+    assert.ok((await response.text()).length > 100, asset)
+    assert.equal((await fetch(`${base}${asset}`)).status, 401, asset)
+  }
+
+  // The break-glass endpoint is admin-only, and an unknown server must not be
+  // mistaken for a successful reset.
+  assert.equal(
+    (await fetch(`${base}/admin/servers/999/root-password`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status,
+    401
+  )
+  assert.equal(
+    (await withSession(`${base}/admin/servers/999/root-password`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status,
+    404
+  )
+
+  // Every entry the console's Actions menu offers must be a registered route.
+  // An unknown server answers "server not found" through that route, while an
+  // unknown action never matches one at all.
+  const powerCycle = await withSession(`${base}/admin/api/servers/999/actions/power_cycle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  assert.equal(powerCycle.status, 404)
+  assert.match((await powerCycle.json()).error.message, /server not found/)
+  const unknownAction = await withSession(`${base}/admin/api/servers/999/actions/nope`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  assert.equal(unknownAction.status, 404)
+  assert.match((await unknownAction.json()).error.message, /unknown endpoint/)
+
+  const docs = await fetch(`${base}/docs`)
+  assert.equal(docs.status, 200)
+  const docsBody = await docs.text()
+  assert.doesNotMatch(docsBody, /__[A-Z0-9_]+__/)
+  assert.match(docsBody, /codx-cloud-engine API/)
+  assert.match(docsBody, /\/console\/logo\.svg/)
+  assert.match(docsBody, /href="\/console\/favicon\.svg"/)
+  assert.match(docsBody, /rel="canonical" href="https:\/\/cloud\.example\.test\/docs"/)
+  assert.match(docsBody, /property="og:image" content="https:\/\/cloud\.example\.test\/console\/social-card\.png"/)
+  assert.match(docsBody, /property="og:image:width" content="1200"/)
+  assert.match(docsBody, /name="twitter:card" content="summary_large_image"/)
+  assert.match(docsBody, /Authorization: Bearer/)
+  assert.match(docsBody, /\/dashboard\/api-keys/)
+  assert.match(docsBody, /id="server-type-rows"/)
+  assert.match(docsBody, /fetch\('\/v1\/meta'/)
+  assert.equal((await fetch(`${base}/api-docs`)).status, 200)
+  assert.equal((await fetch(`${base}/docs/`)).status, 200)
+
+  const overview = await withSession(`${base}/admin/monitoring/overview?range=5m`)
+  assert.equal(overview.status, 200)
+  const payload = await overview.json()
+  assert.equal(payload.host.available, false)
+  assert.match(payload.host.reason, /netdata did not answer/)
+  assert.deepEqual(payload.servers.counts, { total: 0 })
+  assert.deepEqual(payload.servers.servers, [])
+
+  const servers = await withSession(`${base}/admin/monitoring/servers?range=5m&status=running&q=web`)
+  assert.equal(servers.status, 200)
+  const serversPayload = await servers.json()
+  assert.equal(serversPayload.filters.status[0], 'running')
+  assert.equal(serversPayload.filters.q, 'web')
+
+  const missing = await withSession(`${base}/admin/monitoring/servers/999`)
+  assert.equal(missing.status, 404)
+
+  // Analytics is an admin-only report over the edge access log. With collection
+  // disabled in this boot it must still answer a complete, empty shape.
+  assert.equal((await fetch(`${base}/admin/analytics/traffic`)).status, 401)
+  const trafficReport = await withSession(`${base}/admin/analytics/traffic?range=24h`)
+  assert.equal(trafficReport.status, 200)
+  const trafficPayload = await trafficReport.json()
+  assert.equal(trafficPayload.ingest.enabled, false)
+  assert.equal(trafficPayload.range.key, '24h')
+  assert.equal(trafficPayload.series.length, 24)
+  assert.deepEqual(trafficPayload.servers, [])
+  assert.deepEqual(trafficPayload.countries, [])
+  assert.deepEqual(trafficPayload.ips, [])
+  assert.equal(trafficPayload.ip_storage, true)
+  assert.equal(trafficPayload.country_unknown, 0)
+  assert.equal(typeof trafficPayload.geo.available, 'boolean')
+  assert.equal(trafficPayload.totals.requests, 0)
+  const fallbackRange = await (await withSession(`${base}/admin/analytics/traffic?range=nonsense`)).json()
+  assert.equal(fallbackRange.range.key, '24h')
+  const badQuery = await withSession(`${base}/admin/analytics/traffic?query=unknown%20%3D%201`)
+  assert.equal(badQuery.status, 400)
+  assert.equal((await badQuery.json()).error.code, 'invalid_input')
+  const filteredQuery = await withSession(`${base}/admin/analytics/traffic?range=24h&query=status%20%3E%3D%20400`)
+  assert.equal(filteredQuery.status, 200)
+  assert.equal((await filteredQuery.json()).range.key, '24h')
+  const emptyQueries = await withSession(`${base}/admin/analytics/queries`)
+  assert.equal(emptyQueries.status, 200)
+  assert.deepEqual((await emptyQueries.json()).queries, [])
+  const savedCreate = await withSession(`${base}/admin/analytics/queries`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'errors', query: 'status >= 400', context: { range: '7d' } }),
+  })
+  assert.equal(savedCreate.status, 200)
+  const created = (await savedCreate.json()).query
+  assert.equal(created.name, 'errors')
+  assert.deepEqual(created.context, { range: '7d' })
+  const savedList = await withSession(`${base}/admin/analytics/queries`)
+  assert.equal((await savedList.json()).queries.length, 1)
+  const savedBad = await withSession(`${base}/admin/analytics/queries`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'bad', query: 'status = 200; DROP TABLE traffic_events' }),
+  })
+  assert.equal(savedBad.status, 400)
+  const savedDelete = await withSession(`${base}/admin/analytics/queries/${created.id}`, { method: 'DELETE' })
+  assert.equal(savedDelete.status, 200)
+  assert.equal((await (await withSession(`${base}/admin/analytics/queries`)).json()).queries.length, 0)
+  const trafficRefresh = await withSession(`${base}/admin/analytics/refresh`, { method: 'POST' })
+  assert.equal(trafficRefresh.status, 200)
+  assert.equal((await trafficRefresh.json()).skipped, 'disabled')
+
+  // Security: a server row is enough to exercise the rule API and the generated
+  // guard routers. No QEMU process is started; buildRoutes only reads rows.
+  const routeDb = new DatabaseSync(path.join(dataDir, 'cloud.db'))
+  t.after(() => routeDb.close())
+  routeDb
+    .prepare(
+      `insert into servers
+         (id, project_id, name, hostname, status, server_type_id, image_id, image_name, location_id,
+          datacenter_id, cpus, memory, disk, http_port, ssh_port, created, updated)
+       values (900, 1, 'security-test', 'security-test.vm.example', 'off', 7, 1, 'ubuntu-24.04', 1, 1, 1, 2, 20, 39000, 39001, '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z')`
+    )
+    .run()
+
+  assert.equal((await fetch(`${base}/admin/security`)).status, 401)
+  const securityOverview = await (await withSession(`${base}/admin/security`)).json()
+  assert.ok(securityOverview.modes.includes('observe'))
+  const securityRules = await (await withSession(`${base}/admin/security/rules?server=900`)).json()
+  assert.equal(securityRules.server.id, 900)
+  assert.equal(securityRules.rules.length, 8)
+  const dotfiles = securityRules.rules.find((rule) => rule.baseline_id === 'dotfiles')
+  assert.ok(dotfiles)
+
+  const createdRule = await withSession(`${base}/admin/security/rules`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      server: 900,
+      name: 'block env',
+      matcher_type: 'path_exact',
+      matcher: '/.env',
+      action: 'block',
+      deny_status: 404,
+    }),
+  })
+  assert.equal(createdRule.status, 201)
+  const createdPayload = await createdRule.json()
+  const customRuleId = createdPayload.rule.id
+  assert.equal(createdPayload.rule.source, 'custom')
+
+  const setMode = await withSession(`${base}/admin/security/settings/900`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'block', rate_limit: { average: 10, burst: 20, period: '1s' } }),
+  })
+  assert.equal(setMode.status, 200)
+  assert.equal((await setMode.json()).settings.mode, 'block')
+  const blockBaseline = await withSession(`${base}/admin/security/rules/${dotfiles.id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'block' }),
+  })
+  assert.equal(blockBaseline.status, 200)
+  assert.equal((await blockBaseline.json()).rule.action, 'block')
+
+  const routes = JSON.parse(fs.readFileSync(path.join(dataDir, 'cj-cloud.yaml'), 'utf8'))
+  const guardNames = Object.keys(routes.http.routers).filter((name) => name.startsWith('cj-guard-'))
+  assert.ok(guardNames.includes(`cj-guard-${customRuleId}`))
+  assert.ok(guardNames.includes(`cj-guard-${dotfiles.id}`))
+  assert.ok(routes.http.services['cj-deny'])
+  assert.equal(routes.http.routers[`cj-server-900`].middlewares[0], 'cj-rate-900')
+  assert.equal(routes.http.middlewares[`cj-guard-status-${customRuleId}`].headers.customRequestHeaders['X-Cj-Deny-Status'], '404')
+
+  // The deny service always answers, and the per-rule header only chooses 403
+  // vs 404; it never lets the request through.
+  assert.equal((await fetch(`http://127.0.0.1:${denyPort}/.env`)).status, 403)
+  assert.equal((await fetch(`http://127.0.0.1:${denyPort}/.env`, { headers: { 'X-Cj-Deny-Status': '404' } })).status, 404)
+
+  const preview = await withSession(`${base}/admin/security/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ server: 900, matcher_type: 'path_exact', matcher: '/.env', range: '24h' }),
+  })
+  assert.equal(preview.status, 200)
+  assert.match((await preview.json()).compiled, /Path\(/)
+  const threatResponse = await withSession(`${base}/admin/security/threats?server=900&range=24h`)
+  assert.equal(threatResponse.status, 200)
+  assert.ok(Array.isArray((await threatResponse.json()).categories))
+  const audit = await withSession(`${base}/admin/security/audit?server=900`)
+  assert.equal(audit.status, 200)
+  assert.ok((await audit.json()).audit.length >= 2)
+
+  const anonymousTemplates = await fetch(`${base}/admin/templates`)
+  assert.equal(anonymousTemplates.status, 401)
+
+  const templateBody = {
+    name: 'web-small',
+    description: '2 vCPU web node',
+    cpus: 2,
+    memory: 4,
+    disk: 80,
+    image: 'ubuntu-24.04',
+    location: 'example-1',
+    user_data: '#cloud-config\npackages: [nginx]',
+  }
+  const createTemplate = await withSession(`${base}/admin/templates`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(templateBody),
+  })
+  assert.equal(createTemplate.status, 201)
+  const templatePayload = await createTemplate.json()
+  assert.equal(templatePayload.template.name, 'web-small')
+  assert.equal(templatePayload.template.type_id, 1001)
+  assert.equal(templatePayload.server_type.template, true)
+  assert.equal(templatePayload.server_type.cores, 2)
+  assert.equal(templatePayload.server_type.image_name, 'ubuntu-24.04')
+  assert.equal(templatePayload.template.usage, 0)
+
+  const duplicateTemplate = await withSession(`${base}/admin/templates`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(templateBody),
+  })
+  assert.equal(duplicateTemplate.status, 409)
+
+  const builtinName = await withSession(`${base}/admin/templates`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...templateBody, name: 'small' }),
+  })
+  assert.equal(builtinName.status, 409)
+
+  const badTemplate = await withSession(`${base}/admin/templates`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...templateBody, name: 'bad-cpu', cpus: 0 }),
+  })
+  assert.equal(badTemplate.status, 400)
+
+  const projectAuth = { Authorization: 'Bearer cj_test_token' }
+
+  // The app catalog is public to authenticated callers and exposed through
+  // /v1/meta. The admin deployment log endpoint is admin-only and empty here.
+  const appList = await (await fetch(`${base}/v1/apps`, { headers: projectAuth })).json()
+  assert.equal(appList.apps.length, 20)
+  const dshApp = appList.apps.find((app) => app.id === 'dsh')
+  assert.ok(dshApp, 'dsh app must be in the catalog')
+  assert.equal(dshApp.port, 80)
+  assert.equal(dshApp.image.name, 'ubuntu-24.04')
+  assert.match(dshApp.description, /process token|launch URL/i)
+  assert.equal((await fetch(`${base}/v1/apps`)).status, 401)
+  assert.equal((await fetch(`${base}/v1/apps/dsh`, { headers: projectAuth })).status, 200)
+  assert.equal((await fetch(`${base}/v1/apps/missing`, { headers: projectAuth })).status, 404)
+  assert.equal((await fetch(`${base}/v1/servers/999/app`, { headers: projectAuth })).status, 404)
+  const createdApp = await withSession(`${base}/admin/apps`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'CRUD Test App',
+      category: 'Test',
+      script: 'cat > "$USAGE_FILE" <<EOF\nURL: https://$CJ_HOSTNAME/\nEOF\n',
+    }),
+  })
+  assert.equal(createdApp.status, 201)
+  const createdAppJson = await createdApp.json()
+  assert.equal(createdAppJson.app.id, 'crud-test-app')
+  assert.equal(createdAppJson.app.port, 80)
+  assert.match(createdAppJson.app.script, /USAGE_FILE/)
+  const appAfterCreate = await fetch(`${base}/v1/apps/crud-test-app`, { headers: projectAuth })
+  assert.equal(appAfterCreate.status, 200)
+  const editedApp = await withSession(`${base}/admin/apps/crud-test-app`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'CRUD Test App Renamed', description: 'edited' }),
+  })
+  assert.equal(editedApp.status, 200)
+  const editedAppJson = await editedApp.json()
+  assert.equal(editedAppJson.app.name, 'CRUD Test App Renamed')
+  assert.equal(editedAppJson.app.description, 'edited')
+  assert.match(editedAppJson.app.script, /USAGE_FILE/, 'omitted script must be preserved')
+  assert.equal((await withSession(`${base}/admin/apps/crud-test-app`)).status, 200)
+  const deletedApp = await withSession(`${base}/admin/apps/crud-test-app`, { method: 'DELETE' })
+  assert.equal(deletedApp.status, 200)
+  assert.equal((await deletedApp.json()).deleted, true)
+  assert.equal((await fetch(`${base}/v1/apps/crud-test-app`, { headers: projectAuth })).status, 404)
+  const deletedList = await (await withSession(`${base}/admin/apps?include_deleted=1`)).json()
+  assert.ok(deletedList.apps.some((app) => app.id === 'crud-test-app' && app.deleted === true))
+  const deploymentList = await withSession(`${base}/admin/app-deployments`)
+  assert.equal(deploymentList.status, 200)
+  assert.deepEqual((await deploymentList.json()).deployments, [])
+  assert.equal((await withSession(`${base}/admin/app-deployments/1`)).status, 404)
+  assert.equal((await fetch(`${base}/admin/app-deployments`)).status, 401)
+  const unknownApp = await fetch(`${base}/v1/servers`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'unknown-app', server_type: 'small', app: 'does-not-exist' }),
+  })
+  assert.equal(unknownApp.status, 400)
+  assert.match((await unknownApp.json()).error.message, /unknown app/)
+
+  const reservedHost = await fetch(`${base}/v1/servers`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'cloud.example.test', server_type: 'small', image: 'ubuntu-24.04' }),
+  })
+  assert.equal(reservedHost.status, 400)
+  assert.match((await reservedHost.json()).error.message, /reserved for the admin edge/)
+  const typesWithTemplate = await (await fetch(`${base}/v1/server_types`, { headers: projectAuth })).json()
+  const exposedTemplate = typesWithTemplate.server_types.find((type) => type.name === 'web-small')
+  assert.ok(exposedTemplate, 'template must appear in /v1/server_types')
+  assert.equal(exposedTemplate.id, 1001)
+  assert.equal(exposedTemplate.template, true)
+  assert.equal(exposedTemplate.cores, 2)
+  assert.equal(exposedTemplate.image_name, 'ubuntu-24.04')
+
+  const templateByName = await fetch(`${base}/v1/server_types/web-small`, { headers: projectAuth })
+  assert.equal(templateByName.status, 200)
+  assert.equal((await templateByName.json()).server_type.name, 'web-small')
+
+  const metaWithTemplate = await (await fetch(`${base}/v1/meta`)).json()
+  assert.ok(metaWithTemplate.apps.some((app) => app.id === 'dsh' && app.port === 80))
+  assert.ok(metaWithTemplate.server_types.some((type) => type.name === 'web-small' && type.template === true))
+  assert.ok(metaWithTemplate.server_types.some((type) => type.name === 'small' && type.template === false))
+  const sampleSmall = metaWithTemplate.server_types.find((type) => type.name === 'small')
+  assert.equal(sampleSmall.cores, 1)
+  assert.equal(sampleSmall.memory, 2)
+  assert.equal(sampleSmall.disk, 20)
+  assert.equal(Number(sampleSmall.price_monthly_gross), 0)
+  assert.equal(metaWithTemplate.server_types.find((type) => type.name === 'medium').price_monthly_gross, '0.0000')
+  const cax = metaWithTemplate.server_types.find((type) => type.name === 'small-arm')
+  assert.equal(cax.architecture, 'arm')
+  assert.equal(cax.available, false)
+
+  const armCreate = await fetch(`${base}/v1/servers`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'arm-test', server_type: 'small-arm' }),
+  })
+  assert.equal(armCreate.status, 409)
+  assert.equal((await armCreate.json()).error.code, 'resource_unavailable')
+
+  const updateTemplate = await withSession(`${base}/admin/templates/${templatePayload.template.id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...templateBody, cpus: 4, memory: 8, disk: 120, image: 'debian-12' }),
+  })
+  assert.equal(updateTemplate.status, 200)
+  const updatedPayload = await updateTemplate.json()
+  assert.equal(updatedPayload.template.cpus, 4)
+  assert.equal(updatedPayload.template.image_name, 'debian-12')
+  assert.equal(updatedPayload.server_type.cores, 4)
+
+  const deleteTemplate = await withSession(`${base}/admin/templates/${templatePayload.template.id}`, { method: 'DELETE' })
+  assert.equal(deleteTemplate.status, 200)
+  assert.equal((await deleteTemplate.json()).in_use, 0)
+
+  const typesAfterDelete = await (await fetch(`${base}/v1/server_types`, { headers: projectAuth })).json()
+  assert.equal(typesAfterDelete.server_types.some((type) => type.name === 'web-small'), false)
+  const metaAfterDelete = await (await fetch(`${base}/v1/meta`)).json()
+  assert.equal(metaAfterDelete.server_types.some((type) => type.name === 'web-small'), false)
+
+  const anonymousKeys = await fetch(`${base}/admin/api-keys`)
+  assert.equal(anonymousKeys.status, 401)
+
+  const initialKeys = await withSession(`${base}/admin/api-keys`)
+  assert.equal(initialKeys.status, 200)
+  assert.deepEqual((await initialKeys.json()).api_keys, [])
+
+  const createKey = (body) =>
+    withSession(`${base}/admin/api-keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+  const writeResponse = await createKey({ name: 'ci-deployer', scope: 'write' })
+  assert.equal(writeResponse.status, 201)
+  const writePayload = await writeResponse.json()
+  assert.match(writePayload.token, /^cj_[A-Za-z0-9_-]+$/)
+  assert.equal(writePayload.api_key.scope, 'write')
+  assert.match(writePayload.api_key.token_prefix, /^cj_/)
+  assert.equal(writePayload.api_key.active, true)
+  assert.equal(Object.hasOwn(writePayload.api_key, 'token'), false)
+
+  const duplicate = await createKey({ name: 'ci-deployer', scope: 'write' })
+  assert.equal(duplicate.status, 409)
+  assert.equal((await duplicate.json()).error.code, 'uniqueness_error')
+
+  const badScope = await createKey({ name: 'bad-scope', scope: 'superuser' })
+  assert.equal(badScope.status, 400)
+  assert.equal((await badScope.json()).error.code, 'invalid_input')
+
+  const writeAuth = { Authorization: `Bearer ${writePayload.token}` }
+  const writeList = await fetch(`${base}/v1/servers`, { headers: writeAuth })
+  assert.equal(writeList.status, 200)
+
+  // The project token continues to be the full-access credential.
+  const projectToken = 'cj_test_token'
+  const projectList = await fetch(`${base}/v1/servers`, { headers: { Authorization: `Bearer ${projectToken}` } })
+  assert.equal(projectList.status, 200)
+
+  const readResponse = await createKey({ name: 'metrics-reader', scope: 'read' })
+  assert.equal(readResponse.status, 201)
+  const readPayload = await readResponse.json()
+  assert.equal(readPayload.api_key.scope, 'read')
+  const readAuth = { Authorization: `Bearer ${readPayload.token}` }
+
+  const readList = await fetch(`${base}/v1/servers`, { headers: readAuth })
+  assert.equal(readList.status, 200)
+
+  const readMutation = await fetch(`${base}/v1/volumes`, {
+    method: 'POST',
+    headers: { ...readAuth, 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  assert.equal(readMutation.status, 403)
+  assert.equal((await readMutation.json()).error.code, 'insufficient_scope')
+
+  const keysList = await (await withSession(`${base}/admin/api-keys`)).json()
+  assert.equal(keysList.api_keys.length, 2)
+  assert.ok(keysList.api_keys.some((key) => key.scope === 'read'))
+  assert.ok(keysList.api_keys.some((key) => key.scope === 'write'))
+
+  const revoke = await withSession(`${base}/admin/api-keys/${readPayload.api_key.id}`, { method: 'DELETE' })
+  assert.equal(revoke.status, 200)
+  assert.equal((await revoke.json()).api_key.revoked_at !== null, true)
+
+  const afterRevoke = await fetch(`${base}/v1/servers`, { headers: readAuth })
+  assert.equal(afterRevoke.status, 401)
+  assert.equal((await afterRevoke.json()).error.code, 'unauthorized')
+
+  const keysAfter = await (await withSession(`${base}/admin/api-keys`)).json()
+  const revoked = keysAfter.api_keys.find((key) => key.id === readPayload.api_key.id)
+  assert.equal(revoked.active, false)
+
+  const meta = await (await fetch(`${base}/v1/meta`)).json()
+  assert.equal(meta.host, 'cloud.example.test')
+  assert.equal(meta.dashboard, 'https://cloud.example.test/dashboard')
+  assert.equal(meta.docs, 'https://cloud.example.test/docs')
+  assert.deepEqual(meta.auth.scopes, ['read', 'write'])
+
+  assert.doesNotMatch(logs.join(''), /cj_test_token/)
+  assert.doesNotMatch(logs.join(''), /\[api\] token:/)
+  assert.equal(child.exitCode, null, `server exited early:\n${logs.join('')}`)
+})

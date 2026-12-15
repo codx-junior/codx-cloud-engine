@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://cxj-cloud-engine.codx-junior.ai/sitemap.xml

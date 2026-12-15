@@ -1,0 +1,10 @@
+node_modules/
+var/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+config/catalog.json
+docs/.vitepress/cache/
+docs/.vitepress/dist/
