@@ -1,7 +1,7 @@
 # codx-cloud-engine
 
 <p align="center">
-  <img src="./codx-junior-engine-logo.jpeg" alt="codx-cloud-engine" width="420" />
+  <img src="./console/social-card.png" alt="codx-cloud-engine" width="600" />
 </p>
 
 <p align="center">
