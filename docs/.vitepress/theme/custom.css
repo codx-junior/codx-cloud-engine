@@ -16,8 +16,69 @@
 .VPHomeHero .image-src {
   max-width: 220px;
   max-height: 220px;
+  border-radius: 28px;
+}
+
+.VPNavBarTitle .VPImage.logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
 }
 
 .vp-doc h1 {
   letter-spacing: -0.02em;
+}
+
+.home-screenshots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0 1rem;
+}
+
+.home-screenshots a {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.home-screenshots a:hover {
+  border-color: var(--vp-c-brand-2);
+  transform: translateY(-2px);
+}
+
+.home-screenshots img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.vp-doc figure.screenshot {
+  margin: 2rem 0;
+}
+
+.vp-doc figure.screenshot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+.vp-doc figure.screenshot figcaption {
+  margin-top: 0.75rem;
+  color: var(--vp-c-text-2);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .home-screenshots {
+    grid-template-columns: 1fr;
+  }
 }

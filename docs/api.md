@@ -1,3 +1,7 @@
+---
+description: "Authentication, API keys, scopes and the Hetzner-compatible resource endpoints exposed by codx-cloud-engine."
+---
+
 # API
 
 The API is served by each running engine under `/v1`. The engine's own public reference is at `/docs` (also `/api-docs`) and documents authentication, scopes, endpoints and error shapes. A reference deployment is available at [cloud.codx-junior.ai/docs](https://cloud.codx-junior.ai/docs).

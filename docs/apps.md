@@ -1,3 +1,7 @@
+---
+description: "The 20 built-in application presets, deployment records, usage output and installer logs in codx-cloud-engine."
+---
+
 # Apps
 
 An **app** is a deployment preset — the Hetzner Cloud Console idea — not a

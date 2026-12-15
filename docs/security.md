@@ -1,3 +1,7 @@
+---
+description: "How to report vulnerabilities and the trust model, limitations and operator responsibilities of codx-cloud-engine."
+---
+
 # Security
 
 ## Reporting a vulnerability

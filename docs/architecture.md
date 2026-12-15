@@ -1,3 +1,7 @@
+---
+description: "How codx-cloud-engine is put together: the API and console process, QEMU guests, storage, edge routing and SQLite state."
+---
+
 # Architecture
 
 ## Scope

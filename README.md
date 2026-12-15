@@ -1,6 +1,17 @@
 # codx-cloud-engine
 
-<img src="./codx-junior-engine-logo.jpeg" width="400" />
+<p align="center">
+  <img src="./codx-junior-engine-logo.jpeg" alt="codx-cloud-engine" width="420" />
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-DC28AA?style=flat-square"></a>
+  <a href="package.json"><img alt="Node.js 24 or newer" src="https://img.shields.io/badge/node-%3E%3D24-5FA04E?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white"></a>
+  <a href="https://cxj-cloud-engine.codx-junior.ai"><img alt="Documentation" src="https://img.shields.io/badge/docs-published-DC28AA?style=flat-square"></a>
+  <a href="https://cxj-cloud-engine.codx-junior.ai/api"><img alt="Hetzner-compatible API" src="https://img.shields.io/badge/API-Hetzner--compatible-DC28AA?style=flat-square"></a>
+  <a href="CONTRIBUTING.md"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-DC28AA?style=flat-square"></a>
+</p>
+
 A single-host KVM cloud with a Hetzner Cloud v1-compatible API and an operator console. It turns one Linux host into a small IaaS: QEMU virtual machines, a private edge, TLS by hostname, SSH consoles, volumes, traffic analytics and per-server edge rules.
 
 This repository contains the engine only. It does not include a tenant-facing portal.
@@ -17,6 +28,17 @@ This repository contains the engine only. It does not include a tenant-facing po
 - Exposes an operator console at `/dashboard` with monitoring, volumes, server types, shares, routes, analytics, security rules, API keys and an in-browser SSH terminal.
 - Keeps state in SQLite under `var/cloud.db`.
 - Stores the generated edge routes in the Traefik file-provider file configured by `CJ_CLOUD_TRAEFIK_ROUTES`.
+
+## Screenshots
+
+<p align="center">
+  <a href="https://cxj-cloud-engine.codx-junior.ai/screenshots"><img src="docs/public/screenshots/console-servers.webp" alt="Operator console: virtual server instances" width="49%"></a>
+  <a href="https://cxj-cloud-engine.codx-junior.ai/screenshots"><img src="docs/public/screenshots/console-apps.webp" alt="Application presets in the operator console" width="49%"></a>
+</p>
+
+<p align="center"><sub>Virtual server instances and application presets in the operator console. Tenant names, domains and catalog labels are anonymized.</sub></p>
+
+More views are in the [screenshot gallery](https://cxj-cloud-engine.codx-junior.ai/screenshots).
 
 ## Requirements
 
@@ -41,22 +63,26 @@ Set the cookie domain to `.cloud.example.com`, never to `.example.com`. The serv
 
 Traefik must be configured with a file provider pointing at `CJ_CLOUD_TRAEFIK_ROUTES`, an `https` entrypoint, and the certificate resolver named by `CJ_TRAEFIK_CERT_RESOLVER` (default `myresolver`). The engine only generates the dynamic routers, services and middlewares; it does not install Traefik or DNS.
 
-## Install
+## Installation
 
-```bash
-cp .env.example .env
-# Fill in the required hostnames, public IP, Traefik route path and admin credentials.
-sudo bash deploy/install.sh
-```
-
-`install.sh` installs QEMU and the small Node dependency set, verifies the base-image downloads against the vendor checksum manifests, generates missing admin/session/traffic secrets, installs a systemd unit and starts the service. It refuses to start until the required `.env` values are filled in.
-
-Before the first install, also prepare:
+Prepare these before the first install:
 
 - a Traefik instance with the file provider and certificate resolver;
 - the wildcard/admin DNS records;
 - Docker/netdata if you want the default traffic and host-monitor integrations;
 - capacity for the base images under `var/images/`.
+
+Then clone the repository, copy the example configuration, fill in the required hostnames, public IP, Traefik route path and admin credentials, and run the installer:
+
+```bash
+git clone https://github.com/codx-junior/codx-cloud-engine.git
+cd codx-cloud-engine
+cp .env.example .env
+$EDITOR .env
+sudo bash deploy/install.sh
+```
+
+`install.sh` installs QEMU and the small Node dependency set, verifies the base-image downloads against the vendor checksum manifests, generates missing admin/session/traffic secrets, installs the `codx-cloud-engine.service` unit and starts the service. It refuses to start until the required `.env` values are filled in.
 
 See [docs/operations.md](docs/operations.md) for the host layout and operational steps.
 

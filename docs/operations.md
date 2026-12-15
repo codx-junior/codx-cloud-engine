@@ -1,3 +1,7 @@
+---
+description: "Host layout, Traefik and DNS setup, installation, upgrades, backup and monitoring for codx-cloud-engine."
+---
+
 # Operations
 
 ## Host prerequisites

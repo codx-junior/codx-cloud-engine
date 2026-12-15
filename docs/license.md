@@ -1,3 +1,7 @@
+---
+description: "The AGPL-3.0-or-later license, trademark policy, copyright notice and third-party components for codx-cloud-engine."
+---
+
 # License and marks
 
 codx-cloud-engine is licensed under the **GNU Affero General Public License, version 3 or later** (`AGPL-3.0-or-later`).

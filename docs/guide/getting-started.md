@@ -1,3 +1,7 @@
+---
+description: "Requirements, host layout and installation steps for a single-host codx-cloud-engine deployment."
+---
+
 # Getting started
 
 codx-cloud-engine turns one Linux host into a small KVM cloud. The API speaks a Hetzner Cloud v1-compatible subset, Traefik is the public edge, and an operator console manages the host and its guests.
@@ -27,14 +31,34 @@ Do not set the cookie domain to the registrable domain shared with tenants.
 ## Install
 
 ```bash
+git clone https://github.com/codx-junior/codx-cloud-engine.git
+cd codx-cloud-engine
 cp .env.example .env
-# Fill in the required public IP, hostnames and Traefik route path.
+$EDITOR .env
 sudo bash deploy/install.sh
 ```
+
+Fill in the required public IP, hostnames and Traefik route path before running the installer. The installer must run as root because it installs packages, base images and the `codx-cloud-engine.service` unit.
 
 The installer verifies the base images against the vendor checksum manifests, installs QEMU and the Node dependencies, generates missing secrets, installs a systemd unit and starts the service. It refuses to start while required `.env` values are missing.
 
 Set `CJ_CLOUD_TRAEFIK_ROUTES` to a file watched by your Traefik file provider. The repository supplies no Traefik installation; see [Operations](/operations) for a minimal static configuration.
+
+## Verify
+
+With the admin host from `.env` (shown here as `cloud.example.com`):
+
+```bash
+systemctl status codx-cloud-engine.service
+curl -fsS https://cloud.example.com/healthz
+curl -fsS https://cloud.example.com/v1/meta
+```
+
+The first local health check can also be run without DNS or TLS:
+
+```bash
+curl -fsS http://127.0.0.1:8788/healthz
+```
 
 ## API and console
 
