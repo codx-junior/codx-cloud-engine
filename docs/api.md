@@ -28,6 +28,11 @@ The engine implements a single-project subset of the Hetzner Cloud v1 API: serve
   filters, tags and logo URLs, no installer scripts); `/v1/public/apps/:id`
   returns one app.
 - `POST /v1/servers` accepts an optional `app` id and returns an action.
+- `POST /v1/servers` also accepts `app_source` (a remote git repository URL that
+  follows the app format) with an optional `app` id to select one app in the
+  repository. The definition is snapshotted on the server and never added to the
+  shared catalog. `GET /v1/app-sources/resolve?source=…[&app=…]` previews the
+  public app projection for a repository.
 - `GET /v1/servers/:id/app` returns the app deployment summary, usage output and installer log.
 - `GET /v1/servers/:id/app/status` is the compact status check for the app
   install: `status` (`pending`, `running`, `succeeded`, `failed`), `ready`,

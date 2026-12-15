@@ -13,7 +13,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-cloud-app-repos-'))
 const sourceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-cloud-app-source-'))
 process.env.CJ_CLOUD_DATA = dataDir
 process.env.CJ_CLOUD_TOKEN = 'cj_app_repos_test_token'
-process.env.CJ_APP_REPOS = sourceRoot
+process.env.CJ_APP_REPOS = 'off'
+process.env.CJ_APP_OFFICIAL_REPO = sourceRoot
 
 const appRepos = await import('../lib/appRepos.mjs')
 const apps = await import('../lib/apps.mjs')
@@ -115,6 +116,11 @@ test('sync creates repository apps, follows updates and preserves local edits', 
   assert.equal(alpha.builtin, true)
   assert.match(alpha.source_hash, /^[0-9a-f]{64}$/)
   assert.match(apps.installScript(alpha, { hostname: 'alpha.example.test' }), /export CJ_APP_VERSION="1\.0\.0"/)
+  const official = apps.listAppRepos().find((repo) => repo.origin === 'official')
+  assert.ok(official, 'the official repository is always present')
+  assert.equal(official.spec, sourceRoot)
+  assert.equal(official.protected, true)
+  assert.throws(() => apps.removeAppRepo(official.id), /cannot be removed/)
 
   // A repository version update follows a row without local edits.
   writeApp(path.join(sourceRoot, 'apps', 'alpha'), { id: 'alpha', version: '1.1.0' })
@@ -160,6 +166,17 @@ test('sync creates repository apps, follows updates and preserves local edits', 
   assert.equal(badSource.errors.length >= 1, true)
   assert.equal(apps.findApp('bad-app'), null)
   assert.equal(apps.findApp('alpha')?.id, 'alpha')
+
+  // Environment sources add custom repositories without displacing the
+  // official one.
+  const envDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-cloud-app-env-'))
+  t.after(() => fs.rmSync(envDir, { recursive: true, force: true }))
+  writeApp(envDir, { id: 'env-app', name: 'Env App' })
+  process.env.CJ_APP_REPOS = envDir
+  apps.syncAppRepos({ refresh: false })
+  assert.equal(apps.findApp('env-app')?.id, 'env-app')
+  assert.equal(apps.listAppRepos().filter((item) => item.origin === 'official').length, 1)
+  assert.ok(apps.listAppRepos().some((item) => item.origin === 'env' && item.spec === envDir))
 })
 
 test('the official fixture repo is still loadable', () => {

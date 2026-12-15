@@ -92,7 +92,8 @@ Use [`.env.example`](https://github.com/codx-junior/codx-cloud-engine/blob/main/
 - `CJ_CLOUD_TOKEN` — optional fixed project token. If empty a token is generated at `var/token`.
 - `CJ_TRAFFIC_STORE_IP` — raw client-IP retention, default on.
 - `CJ_TRAFFIC_SALT`, `CJ_TRAFFIC_ACCESS_LOG`, `CJ_TRAFFIC_CONTAINER` — analytics collection.
-- `CJ_APP_REPOS` — comma-separated local folders or git sources for app definitions; unset defaults to the official `codx-cloud-engine-apps` repository, empty or `off` disables repository sync.
+- `CJ_APP_REPOS` — additional comma-separated local folders or git sources for app definitions. The official `codx-cloud-engine-apps` repository is always present and protected; empty or `off` adds no custom sources.
+- `CJ_APP_OFFICIAL_REPO` — override the official source location for mirrors or test fixtures; the source remains protected.
 - `CJ_APP_REPO_TIMEOUT_MS` — timeout for a remote app repository git operation, default 120000.
 - `CJ_APP_POLL_INTERVAL_MS`, `CJ_APP_INSTALL_TIMEOUT_MS`, `CJ_APP_LOG_LIMIT_BYTES` — app installer log collection (see [apps.md](apps.md)).
 

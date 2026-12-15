@@ -1484,7 +1484,7 @@ function appDeploymentsHtml(deployments) {
 
 function appReposHtml(repos) {
   if (!repos.length) {
-    return '<div class="empty">No app repositories configured. Add a repository or folder below, or set <code>CJ_APP_REPOS</code>.</div>'
+    return '<div class="empty">No app repositories configured. The official repository is added automatically; add a custom repository or folder below.</div>'
   }
   return `<div class="table-wrap"><table>
     <thead><tr><th>Source</th><th>Origin</th><th>Apps</th><th>Last sync</th><th>Status</th><th></th></tr></thead>
@@ -1496,7 +1496,7 @@ function appReposHtml(repos) {
           <td class="mono">${esc(repo.apps_count ?? 0)}</td>
           <td class="mono small">${repo.last_sync ? esc(formatCreated(repo.last_sync)) : 'never'}</td>
           <td class="small">${repo.last_error ? `<span class="err-text">${esc(repo.last_error)}</span>` : 'ok'}</td>
-          <td>${repo.origin === 'env' ? '' : `<button class="act danger" type="button" data-app-repo-remove="${esc(repo.id)}">remove</button>`}</td>
+          <td>${repo.protected || repo.origin === 'env' ? '' : `<button class="act danger" type="button" data-app-repo-remove="${esc(repo.id)}">remove</button>`}</td>
         </tr>`
       )
       .join('')}</tbody></table></div>`
@@ -1557,6 +1557,21 @@ function renderApps() {
     <section class="panel">
       <div class="panel-head">
         <div>
+          <h3>Create app from git repository</h3>
+          <p>Import one app definition from a git repository that follows the app format (<code>app.json</code> + <code>install.sh</code>). Use <code>#ref::folder</code> to pin a branch/tag/commit or select a folder inside the repository.</p>
+        </div>
+      </div>
+      <form id="appGitForm">
+        <div><label>Git repository URL</label><input name="source" placeholder="https://github.com/org/my-app.git#main::apps/my-app" required></div>
+        <div><label>App id (optional)</label><input name="app" placeholder="auto when the repository has one app" maxlength="40"></div>
+        <div class="row-actions"><button class="primary" type="submit">create app from repository</button></div>
+      </form>
+      <div class="err" id="appGitErr" style="display:none"></div>
+      <div class="ok" id="appGitOk" style="display:none"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <div>
           <h3>App repositories</h3>
           <p>Load apps from local folders or git repositories that follow the app format. Repository updates follow automatically unless the app has local edits.</p>
           <p id="appRepoCount"></p>
@@ -1606,6 +1621,7 @@ function renderApps() {
   bindFilters(view)
   bindAppForm()
   bindAppRepos()
+  bindAppFromGit()
   updateApps()
 }
 
@@ -1713,6 +1729,31 @@ function bindAppRepos() {
       }
     })
   }
+}
+
+function bindAppFromGit() {
+  const form = $('#appGitForm')
+  if (!form) return
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    showFormError('#appGitErr', null)
+    showFormOk('#appGitOk', null)
+    const data = new FormData(form)
+    const source = String(data.get('source') || '').trim()
+    const app = String(data.get('app') || '').trim()
+    try {
+      const result = await adminJson('/admin/apps/from-repo', {
+        method: 'POST',
+        body: JSON.stringify({ source, ...(app ? { app } : {}) }),
+      })
+      form.reset()
+      await refreshStatic()
+      updateApps()
+      showFormOk('#appGitOk', `Created app ${result.app.name} (${result.app.id}) from repository.`)
+    } catch (error) {
+      showFormError('#appGitErr', error)
+    }
+  })
 }
 
 async function removeAppRepo(id) {

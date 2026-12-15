@@ -10,7 +10,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-cloud-apps-'))
 const ROOT = path.resolve(import.meta.dirname, '..')
 process.env.CJ_CLOUD_DATA = dataDir
 process.env.CJ_CLOUD_TOKEN = 'cj_apps_test_token'
-process.env.CJ_APP_REPOS = path.join(ROOT, 'test', 'fixtures', 'apps-repo')
+process.env.CJ_APP_REPOS = 'off'
+process.env.CJ_APP_OFFICIAL_REPO = path.join(ROOT, 'test', 'fixtures', 'apps-repo')
 
 const apps = await import('../lib/apps.mjs')
 const { db } = await import('../lib/db.mjs')
@@ -32,10 +33,14 @@ test('the catalog ships 20 unique apps with valid installers', (t) => {
   assert.ok(wordpress.tags.includes('cms'), 'built-in apps carry public tags')
   assert.match(wordpress.logo_url, /^https:\/\//, 'built-in apps carry a real logo URL')
   assert.equal(wordpress.version, '1.0.0')
-  assert.equal(wordpress.source, process.env.CJ_APP_REPOS)
+  assert.equal(wordpress.source, process.env.CJ_APP_OFFICIAL_REPO)
   assert.equal(wordpress.source_path, 'apps/wordpress')
   assert.equal(apps.appJson(wordpress).version, '1.0.0')
   assert.match(apps.appDetailJson(wordpress).source, /apps-repo/)
+  const official = apps.listAppRepos()[0]
+  assert.equal(official.origin, 'official')
+  assert.equal(official.protected, true)
+  assert.throws(() => apps.removeAppRepo(official.id), /cannot be removed/)
   for (const app of list) {
     assert.equal(app.image, 'ubuntu-24.04')
     assert.ok(app.description.length > 10)

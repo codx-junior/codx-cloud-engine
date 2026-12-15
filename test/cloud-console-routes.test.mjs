@@ -49,7 +49,8 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
     env: {
       ...process.env,
       CJ_CLOUD_DATA: dataDir,
-      CJ_APP_REPOS: path.join(ROOT, 'test', 'fixtures', 'apps-repo'),
+      CJ_APP_REPOS: 'off',
+      CJ_APP_OFFICIAL_REPO: path.join(ROOT, 'test', 'fixtures', 'apps-repo'),
       CJ_CLOUD_BIND: '127.0.0.1',
       CJ_CLOUD_PORT: String(port),
       CJ_CLOUD_LOCAL_PORT: String(localPort),
@@ -480,7 +481,14 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   const appReposResponse = await withSession(`${base}/admin/app-repos`)
   assert.equal(appReposResponse.status, 200)
   const appReposJson = await appReposResponse.json()
-  assert.ok(appReposJson.repos.some((repo) => repo.origin === 'env' && repo.apps_count === 20))
+  const officialRepo = appReposJson.repos.find((repo) => repo.origin === 'official')
+  assert.ok(officialRepo)
+  assert.equal(officialRepo.apps_count, 20)
+  assert.equal(officialRepo.protected, true)
+  const removeOfficial = await withSession(`${base}/admin/app-repos/${officialRepo.id}`, {
+    method: 'DELETE',
+  })
+  assert.equal(removeOfficial.status, 409)
   const appReposSync = await withSession(`${base}/admin/app-repos/sync`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -489,6 +497,55 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.equal(appReposSync.status, 200)
   const appReposSyncJson = await appReposSync.json()
   assert.equal(appReposSyncJson.sync.totals.unchanged, 20)
+  // A catalog app can be created from a repository URL (the console's "create
+  // app from git repository" form uses POST /admin/apps/from-repo).
+  const sourceRepo = path.join(dataDir, 'source-app')
+  fs.mkdirSync(sourceRepo, { recursive: true })
+  fs.writeFileSync(
+    path.join(sourceRepo, 'app.json'),
+    JSON.stringify({
+      format: 1,
+      id: 'from-git',
+      version: '1.0.0',
+      name: 'From Git',
+      category: 'Test',
+      description: 'Created from a repository',
+      image: 'ubuntu-24.04',
+      port: 80,
+      defaults: { cpus: 1, memory: 2, disk: 20 },
+      tags: ['git'],
+      install: 'install.sh',
+    })
+  )
+  fs.writeFileSync(
+    path.join(sourceRepo, 'install.sh'),
+    'cat > "$USAGE_FILE" <<USAGE\nURL: https://$CJ_HOSTNAME/\nUSAGE\n'
+  )
+  const importedFromRepo = await withSession(`${base}/admin/apps/from-repo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source: sourceRepo }),
+  })
+  assert.equal(importedFromRepo.status, 201)
+  const importedFromRepoJson = await importedFromRepo.json()
+  assert.equal(importedFromRepoJson.app.id, 'from-git')
+  assert.equal(importedFromRepoJson.app.source, sourceRepo)
+  assert.equal((await fetch(`${base}/v1/apps/from-git`, { headers: projectAuth })).status, 200)
+  const duplicateFromRepo = await withSession(`${base}/admin/apps`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source: sourceRepo }),
+  })
+  assert.equal(duplicateFromRepo.status, 409)
+  const unavailableSource = await fetch(
+    `${base}/v1/app-sources/resolve?source=${encodeURIComponent(sourceRepo)}`,
+    { headers: projectAuth }
+  )
+  assert.equal(unavailableSource.status, 400)
+  assert.match((await unavailableSource.json()).error.message, /git repository URL/)
+  const consoleAppJs = await (await withSession(`${base}/console/app.js`)).text()
+  assert.match(consoleAppJs, /Create app from git repository/)
+  assert.match(consoleAppJs, /appGitForm/)
   const createdApp = await withSession(`${base}/admin/apps`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -565,6 +622,17 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   })
   assert.equal(unknownApp.status, 400)
   assert.match((await unknownApp.json()).error.message, /unknown app/)
+  const sourceOnlyApp = await fetch(`${base}/v1/servers`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'source-only-app',
+      server_type: 'small',
+      app_source: sourceRepo,
+    }),
+  })
+  assert.equal(sourceOnlyApp.status, 400)
+  assert.match((await sourceOnlyApp.json()).error.message, /git repository URL/)
 
   const reservedHost = await fetch(`${base}/v1/servers`, {
     method: 'POST',

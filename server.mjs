@@ -1442,6 +1442,40 @@ function uniqueAppError(error) {
   return error
 }
 
+function repoSourceFromBody(body = {}) {
+  return String(
+    body.source ?? body.spec ?? body.repo ?? body.repository ?? body.git_url ?? body.url ?? ''
+  ).trim()
+}
+
+// Create a catalog app from a git repository (or local folder) that follows the
+// app format. One repository entry is selected by `app`; a single-app
+// repository needs no selector.
+function createAppFromRepo(body = {}) {
+  const spec = repoSourceFromBody(body)
+  if (!spec) throw new ApiError(400, 'invalid_input', 'source is required')
+  let result
+  try {
+    result = apps.importRepoApp(spec, { app: body.app ?? body.app_id ?? '' })
+  } catch (error) {
+    const message = String(error?.message || 'could not import the app')
+    if (/already exists/.test(message)) {
+      throw new ApiError(409, 'uniqueness_error', message)
+    }
+    throw new ApiError(400, 'invalid_input', message)
+  }
+  return {
+    app: apps.appDetailJson(result.app),
+    source: {
+      spec: result.source.raw,
+      location: result.source.location,
+      ref: result.source.ref,
+      subpath: result.source.subpath,
+      remote: result.source.remote,
+    },
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Server handlers
 // ---------------------------------------------------------------------------
@@ -1493,6 +1527,40 @@ route('GET', '/v1/apps/:id', ({ res, params }) => {
   const app = apps.findActiveApp(params.id)
   if (!app) throw new ApiError(404, 'not_found', 'app not found')
   send(res, 200, { app: apps.appJson(app) })
+})
+
+// Resolve an app definition from a git repository URL without adding it to the
+// catalog. The website uses this to preview a customer-supplied repository
+// before it is attached to a server; POST /v1/servers accepts the same source
+// as `app_source` and installs the selected app.
+route('GET', '/v1/app-sources/resolve', ({ res, url }) => {
+  const spec = String(
+    url.searchParams.get('source') ||
+      url.searchParams.get('url') ||
+      url.searchParams.get('spec') ||
+      ''
+  ).trim()
+  if (!spec) throw new ApiError(400, 'invalid_input', 'source is required')
+  let resolved
+  try {
+    resolved = apps.resolveRepoApp(spec, {
+      app: url.searchParams.get('app') || url.searchParams.get('id') || '',
+      refresh: true,
+      remoteOnly: true,
+    })
+  } catch (error) {
+    throw new ApiError(400, 'invalid_input', error.message)
+  }
+  send(res, 200, {
+    app: apps.appJson(resolved.app),
+    source: {
+      spec: resolved.source.raw,
+      location: resolved.source.location,
+      ref: resolved.source.ref,
+      subpath: resolved.source.subpath,
+      remote: resolved.source.remote,
+    },
+  })
 })
 
 route('GET', '/v1/server_types', ({ res, url }) => {
@@ -1626,12 +1694,33 @@ route('GET', '/v1/servers', ({ res, url }) => {
 
 route('POST', '/v1/servers', async ({ res, body }) => {
   const name = validateServerName(String(body.name || '').trim())
-  const app =
-    body.app === undefined || body.app === null || String(body.app).trim() === ''
-      ? null
-      : apps.findActiveApp(body.app)
-  if (body.app !== undefined && body.app !== null && String(body.app).trim() !== '' && !app) {
-    throw new ApiError(400, 'invalid_input', 'unknown app; use one from /v1/apps')
+  // `app_source` points at a git repository that follows the
+  // codx-cloud-engine-apps format. The app definition is resolved here and
+  // snapshotted on the server row, so a customer-supplied repository can be
+  // installed without becoming part of the shared catalog.
+  const appSource = String(
+    body.app_source ?? body.app_repo ?? body.app_url ?? ''
+  ).trim()
+  let app = null
+  if (appSource) {
+    try {
+      const resolved = apps.resolveRepoApp(appSource, {
+        app: body.app ?? body.app_id ?? '',
+        refresh: true,
+        remoteOnly: true,
+      })
+      app = resolved.app
+    } catch (error) {
+      throw new ApiError(400, 'invalid_input', error.message)
+    }
+  } else {
+    app =
+      body.app === undefined || body.app === null || String(body.app).trim() === ''
+        ? null
+        : apps.findActiveApp(body.app)
+    if (body.app !== undefined && body.app !== null && String(body.app).trim() !== '' && !app) {
+      throw new ApiError(400, 'invalid_input', 'unknown app; use one from /v1/apps')
+    }
   }
   // A template is a server type with a stored image/location/user_data. An
   // explicit body value still wins, so a service can override the template's
@@ -1688,8 +1777,9 @@ route('POST', '/v1/servers', async ({ res, body }) => {
         .prepare(
           `insert into servers
             (project_id, name, hostname, status, server_type_id, image_id, image_name, location_id, datacenter_id,
-             cpus, memory, disk, http_port, ssh_port, root_password, labels, ssh_public, app_id, app_name, created, updated)
-           values (?, ?, ?, 'initializing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             cpus, memory, disk, http_port, ssh_port, root_password, labels, ssh_public, app_id, app_name,
+             app_source, app_definition, created, updated)
+           values (?, ?, ?, 'initializing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           PROJECT_ID,
@@ -1710,6 +1800,8 @@ route('POST', '/v1/servers', async ({ res, body }) => {
           sshKeys.length ? 1 : 0,
           app ? app.id : null,
           app ? app.name : null,
+          appSource || null,
+          appSource ? apps.appSnapshot(app) : null,
           at,
           at
         )
@@ -1950,7 +2042,7 @@ route('POST', '/v1/servers/:id/actions/rebuild', ({ res, params, body }) => {
     setStatus(row.id, 'running')
     // A rebuild starts from a fresh overlay, so cloud-init runs the app
     // installer again. Keep the previous record and append the new one.
-    const app = row.app_id ? apps.findApp(row.app_id) : null
+    const app = row.app_id ? apps.appForServer(row) : null
     if (app) {
       const deployment = appDeployments.createDeployment({ serverId: row.id, app })
       appDeployments.run(deployment.id)
@@ -2826,7 +2918,13 @@ route('POST', '/admin/app-repos', ({ res, body }) => {
 })
 
 route('DELETE', '/admin/app-repos/:id', ({ res, params }) => {
-  const repo = apps.removeAppRepo(params.id)
+  let repo
+  try {
+    repo = apps.removeAppRepo(params.id)
+  } catch (error) {
+    if (error.code === 'protected') throw new ApiError(409, 'conflict', error.message)
+    throw error
+  }
   if (!repo) throw new ApiError(404, 'not_found', 'app repository not found')
   send(res, 200, { repo, deleted: true })
 })
@@ -2856,6 +2954,10 @@ route('GET', '/admin/apps/:id', ({ res, params }) => {
 })
 
 route('POST', '/admin/apps', ({ res, body }) => {
+  if (repoSourceFromBody(body)) {
+    send(res, 201, createAppFromRepo(body))
+    return
+  }
   const input = appInput(body, { creating: true })
   if (apps.appIdExists(input.id)) {
     throw new ApiError(409, 'uniqueness_error', 'an app with this id already exists (including deleted apps); choose another id')
@@ -2870,6 +2972,12 @@ route('POST', '/admin/apps', ({ res, body }) => {
     throw uniqueAppError(error)
   }
   send(res, 201, { app: apps.appDetailJson(app) })
+})
+
+// Create an app from a git repository URL (also reachable through POST
+// /admin/apps with `source`). The definition is captured as a catalog row.
+route('POST', '/admin/apps/from-repo', ({ res, body }) => {
+  send(res, 201, createAppFromRepo(body))
 })
 
 route('PUT', '/admin/apps/:id', ({ res, params, body }) => {

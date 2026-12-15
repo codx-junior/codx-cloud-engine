@@ -24,20 +24,24 @@ app is stored on the server, reported as `server.app`, and recorded in the
 
 ## App repositories
 
-`CJ_APP_REPOS` is a comma-separated list of local folders and git repositories.
-Each entry can be a repository root, an `apps/` directory or a single app
-folder:
+The official repository
+`https://github.com/codx-junior/codx-cloud-engine-apps.git` is always loaded as
+the protected source `official` and cannot be removed through the Apps page or
+the admin API. `CJ_APP_REPOS` adds custom sources as a comma-separated list of
+local folders and git repositories. Each entry can be a repository root, an
+`apps/` directory or a single app folder:
 
 ```text
 /srv/codx-cloud-engine-apps
-https://github.com/codx-junior/codx-cloud-engine-apps.git
 https://github.com/org/apps.git#v1.2.3::apps/my-app
 ```
 
 `#ref` pins a branch, tag or commit; `::subpath` selects a folder inside the
-source. An unset `CJ_APP_REPOS` defaults to the official repository; set it to
-an empty value or `off` to disable repository sync. Remote repositories are
-cached under `var/app-repos/` and refreshed on startup and on an explicit sync.
+source. An unset or empty `CJ_APP_REPOS` (or `off`) leaves only the official
+repository. Remote repositories are cached under `var/app-repos/` and refreshed
+on startup and on an explicit sync. `CJ_APP_OFFICIAL_REPO` can point the
+protected official source at a mirror or local fixture for air-gapped
+deployments; it still cannot be removed.
 
 An app folder contains `app.json` plus a self-contained `install.sh` and
 optional `migrations/` scripts. The format is documented in the
@@ -50,15 +54,64 @@ Sources can also be managed from **Dashboard › Apps › App repositories** or:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/admin/app-repos` | List env and operator sources, last sync and errors |
-| `POST` | `/admin/app-repos` | Add a source (`spec`, optional `label`) and sync |
-| `DELETE` | `/admin/app-repos/:id` | Remove a source; existing catalog rows stay |
+| `GET` | `/admin/app-repos` | List official, env and operator sources with last sync and errors |
+| `POST` | `/admin/app-repos` | Add a custom source (`spec`, optional `label`) and sync |
+| `DELETE` | `/admin/app-repos/:id` | Remove a custom source; the official source answers 409 and catalog rows stay |
 | `POST` | `/admin/app-repos/sync` | Sync all sources (`force`, `update`, `refresh`) |
 
 A sync creates missing rows, follows repository versions when the row has no
 local edits, adopts matching pre-repository rows, and never overwrites local
 operator edits unless `force` is true. Deleted rows are not resurrected. Each
 row records its source, source path, version, migrations and a content hash.
+
+## Creating an app from a git repository URL
+
+The Apps page also has a **Create app from git repository** form for importing a
+single app definition straight from a git repository (or local folder) without
+registering the repository as a sync source. It uses the same source syntax as
+`CJ_APP_REPOS` (`#ref::folder`), and a repository with several apps takes an
+`app` id/name to select one. The imported definition is captured as a catalog
+row (a snapshot): later edits are made in the console and later repository
+changes do not overwrite them. Use **App repositories** when the catalog should
+follow the repository over time.
+
+The same operation is available through the admin API:
+
+| Method | Path | Body |
+| --- | --- | --- |
+| `POST` | `/admin/apps/from-repo` | `source` (git URL or folder) and optional `app` |
+| `POST` | `/admin/apps` | `source` / `spec` / `repo` instead of the manual app fields |
+
+The new app is immediately in `/v1/apps` and the public catalog.
+
+## Deploying a server from a git repository URL
+
+`POST /v1/servers` can attach an app from a git repository that follows the app
+format instead of a catalog id:
+
+```json
+{
+  "name": "my-site",
+  "server_type": "small",
+  "app": "my-app",
+  "app_source": "https://github.com/org/apps.git#main::apps/my-app"
+}
+```
+
+`app_source` must be a remote git URL (`https://`, `ssh://`, `git://` or an SCP
+style `git@host:repo`); local folders and `file://` are refused on the public
+API. `app` selects the app inside the repository when it contains more than one
+(a single-app repository does not need it). The engine resolves the repository,
+stores the definition as `app_definition` and the source as `app_source` on the
+server row, and installs it from that snapshot. The app does not enter the
+shared catalog, and the server keeps working if the catalog row changes or the
+repository later becomes unreachable. A rebuild reuses the stored snapshot.
+
+Clients can preview a repository before creating a server with:
+
+`GET /v1/app-sources/resolve?source=<git url>[&app=<id>]` — returns the public
+app projection (`{ app, source }`) without writing anything. It needs the usual
+project token and accepts only remote git URLs.
 
 ## Catalog
 
@@ -222,7 +275,8 @@ details once the status is `succeeded`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CJ_APP_REPOS` | official `codx-cloud-engine-apps` repository | Comma-separated local folders or git sources to sync; empty or `off` disables sync |
+| `CJ_APP_REPOS` | empty | Additional comma-separated local folders or git sources to sync alongside the official repository; empty or `off` adds none |
+| `CJ_APP_OFFICIAL_REPO` | official `codx-cloud-engine-apps` URL | Override the protected official source location for mirrors or test fixtures |
 | `CJ_APP_REPO_TIMEOUT_MS` | `120000` | Timeout for a remote git operation |
 | `CJ_APP_POLL_INTERVAL_MS` | `5000` | Guest-agent polling interval while an install is running |
 | `CJ_APP_INSTALL_TIMEOUT_MS` | `1800000` | Give up after this long (a deployment is marked failed) |
