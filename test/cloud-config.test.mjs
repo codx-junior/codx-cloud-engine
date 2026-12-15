@@ -38,6 +38,7 @@ function baseEnv(dataDir, port, localPort, denyPort) {
   return {
     ...process.env,
     CJ_CLOUD_DATA: dataDir,
+    CJ_APP_REPOS: 'off',
     CJ_CLOUD_BIND: '127.0.0.1',
     CJ_CLOUD_PORT: String(port),
     CJ_CLOUD_LOCAL_PORT: String(localPort),

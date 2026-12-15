@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "codx-junior",
+  "version": "1.0.0",
+  "name": "codx-junior",
+  "category": "AI",
+  "description": "The codx-junior workspace from the published codxjuniorai/codx-junior image, served on port 80.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 60
+  },
+  "website": "https://codx-junior.ai",
+  "documentation": "https://github.com/codx-junior/codx-junior",
+  "tags": [
+    "ai",
+    "workspace",
+    "agents"
+  ],
+  "logo_url": "https://www.codx-junior.ai/logo-project.svg",
+  "install": "install.sh"
+}

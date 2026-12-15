@@ -70,6 +70,8 @@ const state = {
   apiKeys: [],
   templates: [],
   appDeployments: [],
+  appRepos: [],
+  appReposUnavailable: false,
   editingAppId: null,
   editingTemplateId: null,
   locations: [],
@@ -470,7 +472,14 @@ async function refreshStatic() {
   if (state.staticLoading) return state.staticPromise
   state.staticLoading = true
   state.staticPromise = (async () => {
-    const [servers, volumes, actions, types, apps, images, keys, shareDefs, mountList, edgeRoutes, locations, apiKeys, templates, appDeployments] = await Promise.all([
+    // The repository panel is newer than the rest of the console API. While a
+    // controller is still running an older build, keep the catalog usable
+    // instead of letting one optional 404 break every dashboard page.
+    const appReposRequest = adminJson('/admin/app-repos').catch((error) => {
+      if (error.status === 404) return { repos: [], unavailable: true }
+      throw error
+    })
+    const [servers, volumes, actions, types, apps, images, keys, shareDefs, mountList, edgeRoutes, locations, apiKeys, templates, appDeployments, appRepos] = await Promise.all([
       api('/servers?per_page=50'),
       api('/volumes?per_page=50'),
       api('/actions?per_page=50'),
@@ -485,6 +494,7 @@ async function refreshStatic() {
       adminJson('/admin/api-keys'),
       adminJson('/admin/templates'),
       adminJson('/admin/app-deployments?include_output=0&limit=50'),
+      appReposRequest,
     ])
     state.servers = servers.servers || []
     state.volumes = volumes.volumes || []
@@ -501,6 +511,8 @@ async function refreshStatic() {
     state.apiKeys = apiKeys.api_keys || []
     state.templates = templates.templates || []
     state.appDeployments = appDeployments.deployments || []
+    state.appRepos = appRepos.repos || []
+    state.appReposUnavailable = appRepos.unavailable === true
     state.lastStaticAt = Date.now()
     updateEdge()
     showGlobalError(null)
@@ -1426,10 +1438,21 @@ function relativeAgo(value) {
 // ---------------------------------------------------------------------------
 
 function appCardHtml(app) {
+  const logo = app.logo_url
+    ? `<img class="app-logo" src="${esc(app.logo_url)}" alt="" loading="lazy" decoding="async">`
+    : ''
+  const tags =
+    Array.isArray(app.tags) && app.tags.length
+      ? `<div class="app-tags">${app.tags.map((tag) => `<span>${esc(tag)}</span>`).join('')}</div>`
+      : ''
   return `<article class="app-card">
-    <div class="app-card-head"><h4>${esc(app.name)}</h4><span class="chip">${esc(app.category)}</span></div>
+    <div class="app-card-head">
+      <div class="app-card-title">${logo}<h4>${esc(app.name)}</h4></div>
+      <span class="chip">${esc(app.category)}</span>
+    </div>
     <p>${esc(app.description || '')}</p>
-    <div class="small mono">${esc(app.id)}${app.image_name ? ` · ${esc(app.image_name)}` : ''}${app.port ? ` · port ${esc(app.port)}` : ' · no web port'}${app.defaults ? ` · ${esc(app.defaults.cpus)} vCPU / ${esc(app.defaults.memory)} GB / ${esc(app.defaults.disk)} GB` : ''}${app.builtin ? ' · built-in' : ' · custom'}</div>
+    ${tags}
+    <div class="small mono">${esc(app.id)}${app.version ? ` · v${esc(app.version)}` : ''}${app.image_name ? ` · ${esc(app.image_name)}` : ''}${app.port ? ` · port ${esc(app.port)}` : ' · no web port'}${app.defaults ? ` · ${esc(app.defaults.cpus)} vCPU / ${esc(app.defaults.memory)} GB / ${esc(app.defaults.disk)} GB` : ''}${app.builtin ? ' · repository' : ' · custom'}</div>
     <div class="app-card-foot row-actions">
       <a class="act" href="/dashboard/servers?app=${encodeURIComponent(app.id)}" data-link>create server</a>
       <button class="act" type="button" data-app-edit="${esc(app.id)}">edit</button>
@@ -1459,14 +1482,53 @@ function appDeploymentsHtml(deployments) {
       .join('')}</tbody></table></div>`
 }
 
+function appReposHtml(repos) {
+  if (!repos.length) {
+    return '<div class="empty">No app repositories configured. Add a repository or folder below, or set <code>CJ_APP_REPOS</code>.</div>'
+  }
+  return `<div class="table-wrap"><table>
+    <thead><tr><th>Source</th><th>Origin</th><th>Apps</th><th>Last sync</th><th>Status</th><th></th></tr></thead>
+    <tbody>${repos
+      .map(
+        (repo) => `<tr>
+          <td class="mono small" style="word-break:break-all">${esc(repo.label || repo.spec)}${repo.label ? `<div class="small">${esc(repo.spec)}</div>` : ''}</td>
+          <td><span class="chip">${esc(repo.origin)}</span></td>
+          <td class="mono">${esc(repo.apps_count ?? 0)}</td>
+          <td class="mono small">${repo.last_sync ? esc(formatCreated(repo.last_sync)) : 'never'}</td>
+          <td class="small">${repo.last_error ? `<span class="err-text">${esc(repo.last_error)}</span>` : 'ok'}</td>
+          <td>${repo.origin === 'env' ? '' : `<button class="act danger" type="button" data-app-repo-remove="${esc(repo.id)}">remove</button>`}</td>
+        </tr>`
+      )
+      .join('')}</tbody></table></div>`
+}
+
 function updateApps() {
   const apps = state.apps || []
   const catalog = $('#appCatalog')
   if (catalog) catalog.innerHTML = apps.map(appCardHtml).join('') || '<div class="empty">No apps. Create one below.</div>'
   const count = $('#appCount')
-  if (count) count.textContent = `${apps.length} app${apps.length === 1 ? '' : 's'} · ${apps.filter((app) => app.builtin).length} built-in`
+  if (count) count.textContent = `${apps.length} app${apps.length === 1 ? '' : 's'} · ${apps.filter((app) => app.builtin).length} from repositories`
   const deployments = $('#appDeployments')
   if (deployments) deployments.innerHTML = appDeploymentsHtml(state.appDeployments || [])
+  const repoList = $('#appRepoList')
+  if (repoList) {
+    repoList.innerHTML = state.appReposUnavailable
+      ? '<div class="empty">App repository management is unavailable on this engine. Restart the controller to load the repository endpoints.</div>'
+      : appReposHtml(state.appRepos || [])
+    repoList.querySelectorAll('[data-app-repo-remove]').forEach((button) => {
+      button.addEventListener('click', () => removeAppRepo(button.dataset.appRepoRemove))
+    })
+  }
+  const repoForm = $('#appRepoForm')
+  if (repoForm) repoForm.style.display = state.appReposUnavailable ? 'none' : ''
+  const repoButton = $('#appReposSync')
+  if (repoButton) repoButton.disabled = state.appReposUnavailable
+  const repoCount = $('#appRepoCount')
+  if (repoCount) {
+    repoCount.textContent = state.appReposUnavailable
+      ? 'Repository API unavailable on this controller build'
+      : `${(state.appRepos || []).length} source${(state.appRepos || []).length === 1 ? '' : 's'}`
+  }
 }
 
 function renderApps() {
@@ -1492,6 +1554,24 @@ function renderApps() {
       </div>
       <div class="app-grid" id="appCatalog"></div>
     </section>
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h3>App repositories</h3>
+          <p>Load apps from local folders or git repositories that follow the app format. Repository updates follow automatically unless the app has local edits.</p>
+          <p id="appRepoCount"></p>
+        </div>
+        <button class="act" type="button" id="appReposSync">sync repositories</button>
+      </div>
+      <div id="appRepoList"></div>
+      <form id="appRepoForm">
+        <div><label>Repository or folder</label><input name="spec" placeholder="https://github.com/codx-junior/codx-cloud-engine-apps.git or /srv/codx-apps" required></div>
+        <div><label>Label (optional)</label><input name="label" maxlength="80"></div>
+        <div class="row-actions"><button class="primary" type="submit">add repository</button></div>
+      </form>
+      <div class="err" id="appRepoErr" style="display:none"></div>
+      <div class="ok" id="appRepoOk" style="display:none"></div>
+    </section>
     <section class="panel" id="appFormPanel">
       <h2 id="appFormTitle">Add app</h2>
       <form id="appForm">
@@ -1505,9 +1585,11 @@ function renderApps() {
         <div><label>OS image</label><select name="image">${imageOptions}</select></div>
         <div><label>Website</label><input name="website" placeholder="https://example.com" maxlength="500"></div>
         <div><label>Documentation</label><input name="documentation" placeholder="https://example.com/docs" maxlength="500"></div>
+        <div><label>Tags (comma separated)</label><input name="tags" placeholder="cms, blog, website" maxlength="240"></div>
+        <div><label>Logo URL</label><input name="logo_url" placeholder="https://example.com/logo.svg" maxlength="500"></div>
         <div class="wide"><label>Description</label><input name="description" placeholder="What this app deploys" maxlength="500"></div>
         <div class="wide"><label>Installer script (shell body)</label><textarea name="script" class="script-editor" placeholder="apt-get update&#10;apt-get install -y nginx&#10;...&#10;cat > &quot;$USAGE_FILE&quot; <<EOF&#10;URL: https://$CJ_HOSTNAME/&#10;EOF" required></textarea></div>
-        <div class="wide small">Runs as root on first boot. Available variables: <code>$CJ_HOSTNAME</code>, <code>$APP_DIR</code>, <code>$STATE_FILE</code>, <code>$USAGE_FILE</code>, <code>$LOG_FILE</code>. Write the connection details to <code>$USAGE_FILE</code>.</div>
+        <div class="wide small">Runs as root on first boot. Available variables: <code>$CJ_HOSTNAME</code>, <code>$CJ_APP_ID</code>, <code>$CJ_APP_VERSION</code>, <code>$APP_DIR</code>, <code>$STATE_FILE</code>, <code>$USAGE_FILE</code>, <code>$LOG_FILE</code>. Write the connection details to <code>$USAGE_FILE</code>.</div>
         <div class="wide row-actions">
           <button class="primary" type="submit" id="appSubmit">Create app</button>
           <button class="act" type="button" id="appCancel" style="display:none">cancel edit</button>
@@ -1523,6 +1605,7 @@ function renderApps() {
     </section>`
   bindFilters(view)
   bindAppForm()
+  bindAppRepos()
   updateApps()
 }
 
@@ -1546,6 +1629,11 @@ function bindAppForm() {
       disk: Number(data.get('disk')),
       website: String(data.get('website') || '').trim(),
       documentation: String(data.get('documentation') || '').trim(),
+      tags: String(data.get('tags') || '')
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      logo_url: String(data.get('logo_url') || '').trim(),
       script: String(data.get('script') || ''),
     }
     const portRaw = String(data.get('port') || '').trim()
@@ -1566,6 +1654,83 @@ function bindAppForm() {
       showFormError('#appErr', error)
     }
   })
+}
+
+function bindAppRepos() {
+  const form = $('#appRepoForm')
+  const syncButton = $('#appReposSync')
+  if (form) {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault()
+      showFormError('#appRepoErr', null)
+      showFormOk('#appRepoOk', null)
+      const data = new FormData(form)
+      const spec = String(data.get('spec') || '').trim()
+      const label = String(data.get('label') || '').trim()
+      try {
+        const result = await adminJson('/admin/app-repos', {
+          method: 'POST',
+          body: JSON.stringify({ spec, label }),
+        })
+        form.reset()
+        await refreshStatic()
+        updateApps()
+        const totals = result.sync?.totals
+        showFormOk(
+          '#appRepoOk',
+          totals
+            ? `Added repository. Sync: ${totals.created} created, ${totals.updated} updated, ${totals.adopted} adopted, ${totals.skipped} skipped, ${totals.errors} error(s).`
+            : 'Added repository.'
+        )
+      } catch (error) {
+        showFormError('#appRepoErr', error)
+      }
+    })
+  }
+  if (syncButton) {
+    syncButton.addEventListener('click', async () => {
+      showFormError('#appRepoErr', null)
+      showFormOk('#appRepoOk', null)
+      syncButton.disabled = true
+      try {
+        const result = await adminJson('/admin/app-repos/sync', {
+          method: 'POST',
+          body: JSON.stringify({ force: false }),
+        })
+        await refreshStatic()
+        updateApps()
+        const totals = result.sync?.totals
+        showFormOk(
+          '#appRepoOk',
+          totals
+            ? `Synced: ${totals.created} created, ${totals.updated} updated, ${totals.adopted} adopted, ${totals.unchanged} unchanged, ${totals.skipped} skipped, ${totals.errors} error(s).`
+            : 'Repositories synced.'
+        )
+      } catch (error) {
+        showFormError('#appRepoErr', error)
+      } finally {
+        syncButton.disabled = false
+      }
+    })
+  }
+}
+
+async function removeAppRepo(id) {
+  const repo = (state.appRepos || []).find((item) => String(item.id) === String(id))
+  const ok = await confirmAction({
+    title: 'Remove app repository',
+    message: `Remove ${repo?.label || repo?.spec || id} from the sync sources? Existing catalog apps stay available.`,
+    confirmLabel: 'Remove repository',
+  })
+  if (!ok) return
+  try {
+    await adminJson(`/admin/app-repos/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    await refreshStatic()
+    updateApps()
+    showFormOk('#appRepoOk', 'Repository removed.')
+  } catch (error) {
+    showFormError('#appRepoErr', error)
+  }
 }
 
 function resetAppForm(focus = false) {
@@ -1608,6 +1773,8 @@ async function editApp(id) {
     setValue('image', app.image?.name || app.image_name || 'ubuntu-24.04')
     setValue('website', app.website || '')
     setValue('documentation', app.documentation || '')
+    setValue('tags', Array.isArray(app.tags) ? app.tags.join(', ') : '')
+    setValue('logo_url', app.logo_url || '')
     setValue('description', app.description || '')
     setValue('script', app.script || '')
     $('#appFormTitle').textContent = `Edit app ${app.name}`

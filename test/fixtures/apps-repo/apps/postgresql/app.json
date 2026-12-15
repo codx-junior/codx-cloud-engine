@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "postgresql",
+  "version": "1.0.0",
+  "name": "PostgreSQL",
+  "category": "Database",
+  "description": "PostgreSQL with a generated superuser password and an app database. Listens on the VM loopback only.",
+  "image": "ubuntu-24.04",
+  "port": null,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 30
+  },
+  "website": "https://www.postgresql.org",
+  "documentation": "https://www.postgresql.org/docs/",
+  "tags": [
+    "database",
+    "sql",
+    "postgres"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/postgresql.svg",
+  "install": "install.sh"
+}

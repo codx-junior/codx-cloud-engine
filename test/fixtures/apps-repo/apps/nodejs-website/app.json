@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "nodejs-website",
+  "version": "1.0.0",
+  "name": "Node.js website",
+  "category": "Website",
+  "description": "Node.js 24 application behind nginx, with a systemd service and an easy-to-replace app directory.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://nodejs.org",
+  "documentation": "https://nodejs.org/docs/latest/api/",
+  "tags": [
+    "website",
+    "nodejs",
+    "app"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/nodedotjs.svg",
+  "install": "install.sh"
+}

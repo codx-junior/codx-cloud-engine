@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "redis",
+  "version": "1.0.0",
+  "name": "Redis",
+  "category": "Database",
+  "description": "Redis with a generated requirepass, bound to loopback only.",
+  "image": "ubuntu-24.04",
+  "port": null,
+  "defaults": {
+    "cpus": 1,
+    "memory": 1,
+    "disk": 20
+  },
+  "website": "https://redis.io",
+  "documentation": "https://redis.io/docs/latest/",
+  "tags": [
+    "database",
+    "cache",
+    "keyvalue"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/redis.svg",
+  "install": "install.sh"
+}

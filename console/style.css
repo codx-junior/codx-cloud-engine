@@ -738,7 +738,11 @@ details[open] summary { margin-bottom: .2rem; }
 .app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .7rem; }
 .app-card { border: 1px solid var(--line); border-radius: 10px; padding: .75rem .8rem; background: var(--panel2); }
 .app-card-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .3rem; }
+.app-card-title { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+.app-logo { width: 32px; height: 32px; flex: none; padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: #fff; object-fit: contain; }
 .app-card h4 { margin: 0; font-size: 13px; }
 .app-card p { margin: .3rem 0 .5rem; color: var(--muted); font-size: 12px; }
+.app-tags { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0 0 .45rem; }
+.app-tags span { padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 10px; letter-spacing: .02em; text-transform: uppercase; }
 .app-card-foot { margin-top: .55rem; }
 .script-editor { min-height: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }

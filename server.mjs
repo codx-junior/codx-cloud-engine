@@ -1402,6 +1402,14 @@ function appInput(body, { existing = null, creating = false } = {}) {
   const documentation = String(body.documentation ?? existing?.documentation ?? '').trim()
   if (website.length > 500) throw new ApiError(400, 'invalid_input', 'website is limited to 500 characters')
   if (documentation.length > 500) throw new ApiError(400, 'invalid_input', 'documentation is limited to 500 characters')
+  const tags = apps.normaliseTags(body.tags !== undefined ? body.tags : existing?.tags ?? [])
+  const logoUrl = String(
+    body.logo_url !== undefined ? body.logo_url : body.logo !== undefined ? body.logo : existing?.logo_url ?? ''
+  ).trim()
+  if (logoUrl.length > 500) throw new ApiError(400, 'invalid_input', 'logo_url is limited to 500 characters')
+  if (logoUrl && !/^(https?:\/\/|\/)/i.test(logoUrl)) {
+    throw new ApiError(400, 'invalid_input', 'logo_url must be an http(s) URL or an absolute path')
+  }
   const rawScript =
     body.script !== undefined ? body.script : body.install_script !== undefined ? body.install_script : existing?.script
   const script = String(rawScript ?? '')
@@ -1421,6 +1429,8 @@ function appInput(body, { existing = null, creating = false } = {}) {
     defaults: { cpus, memory, disk },
     website,
     documentation,
+    tags,
+    logo_url: logoUrl,
     script,
   }
 }
@@ -1444,6 +1454,39 @@ route('GET', '/v1/apps', ({ res, url }) => {
     apps: items.slice((page - 1) * perPage, page * perPage).map(apps.appJson),
     meta,
   })
+})
+
+// Public read-only catalog for the website's Micro projects page: no bearer
+// token, no installer scripts, only the public fields (including tags and the
+// real logo URL). Caching is short so operator edits appear quickly.
+route('GET', '/v1/public/apps', ({ res, url }) => {
+  const category = String(url.searchParams.get('category') || '').trim().toLowerCase()
+  const tag = String(url.searchParams.get('tag') || '').trim().toLowerCase()
+  const query = String(url.searchParams.get('q') || '').trim().toLowerCase()
+  const items = apps.listApps().filter((app) => {
+    if (category && app.category.toLowerCase() !== category) return false
+    if (tag && !(app.tags || []).includes(tag)) return false
+    if (query) {
+      const haystack = [app.id, app.name, app.category, app.description, ...(app.tags || [])]
+        .join(' ')
+        .toLowerCase()
+      if (!haystack.includes(query)) return false
+    }
+    return true
+  })
+  const { page, perPage, meta } = pagination(url, items.length)
+  res.setHeader('Cache-Control', 'public, max-age=30')
+  send(res, 200, {
+    apps: items.slice((page - 1) * perPage, page * perPage).map(apps.appJson),
+    meta,
+  })
+})
+
+route('GET', '/v1/public/apps/:id', ({ res, params }) => {
+  const app = apps.findActiveApp(params.id)
+  if (!app) throw new ApiError(404, 'not_found', 'app not found')
+  res.setHeader('Cache-Control', 'public, max-age=30')
+  send(res, 200, { app: apps.appJson(app) })
 })
 
 route('GET', '/v1/apps/:id', ({ res, params }) => {
@@ -1729,6 +1772,25 @@ route('GET', '/v1/servers/:id/app', ({ res, params }) => {
   send(res, 200, {
     app: appDeployments.serverAppJson(row.id, { includeLog: true, includeHistory: true }),
     deployments: appDeployments.listDeployments(row.id).map((item) => appDeployments.deploymentJson(item)),
+  })
+})
+
+// The small status check for a server's app: no installer log or usage text,
+// just the state machine and the ready flag. Clients polling for an install
+// use this instead of downloading the retained log on every request.
+route('GET', '/v1/servers/:id/app/status', ({ res, params }) => {
+  const row = serverRow(params.id)
+  if (!row.app_id) throw new ApiError(404, 'not_found', 'server has no app')
+  const deployment = appDeployments.latestDeployment(row.id)
+  const status = deployment?.status || 'pending'
+  send(res, 200, {
+    app: { id: row.app_id, name: row.app_name || row.app_id },
+    deployment_id: deployment?.id || null,
+    status,
+    ready: status === 'succeeded',
+    done: status === 'succeeded' || status === 'failed',
+    finished: deployment?.finished || null,
+    updated: deployment?.updated || null,
   })
 })
 
@@ -2741,12 +2803,42 @@ route('DELETE', '/admin/templates/:id', ({ res, params }) => {
 // ---------------------------------------------------------------------------
 // App catalog CRUD
 //
-// Built-ins are seeded once from lib/apps.mjs and become ordinary rows. An
-// operator can edit or hide any of them from the console (or this API) without
-// a deploy. Create derives an id from the name when one is not supplied; update
-// merges omitted fields; delete is a soft delete so running servers keep the
-// installer script they were built with.
+// Repository apps are synchronised from app repositories into ordinary rows.
+// An operator can edit or hide any of them from the console (or this API)
+// without a deploy. Create derives an id from the name when one is not
+// supplied; update merges omitted fields; delete is a soft delete so running
+// servers keep the installer script they were built with.
 // ---------------------------------------------------------------------------
+
+route('GET', '/admin/app-repos', ({ res }) => {
+  send(res, 200, { repos: apps.listAppRepos(), meta: { pagination: null } })
+})
+
+route('POST', '/admin/app-repos', ({ res, body }) => {
+  let repo
+  try {
+    repo = apps.addAppRepo({ spec: body.spec, label: body.label })
+  } catch (error) {
+    throw new ApiError(400, 'invalid_input', error.message)
+  }
+  const sync = body.sync === false ? null : apps.syncAppRepos({ refresh: true, force: body.force === true })
+  send(res, 201, { repo: apps.listAppRepos().find((item) => item.id === repo.id) || repo, sync })
+})
+
+route('DELETE', '/admin/app-repos/:id', ({ res, params }) => {
+  const repo = apps.removeAppRepo(params.id)
+  if (!repo) throw new ApiError(404, 'not_found', 'app repository not found')
+  send(res, 200, { repo, deleted: true })
+})
+
+route('POST', '/admin/app-repos/sync', ({ res, body }) => {
+  const sync = apps.syncAppRepos({
+    refresh: body.refresh !== false,
+    update: body.update !== false,
+    force: body.force === true,
+  })
+  send(res, 200, { sync })
+})
 
 route('GET', '/admin/apps', ({ res, url }) => {
   const includeDeleted = url.searchParams.get('include_deleted') === '1'
@@ -3407,7 +3499,11 @@ async function handle(req, res) {
     return
   }
 
-  if (url.pathname.startsWith('/v1/') && url.pathname !== '/v1/meta') {
+  if (
+    url.pathname.startsWith('/v1/') &&
+    url.pathname !== '/v1/meta' &&
+    !url.pathname.startsWith('/v1/public/')
+  ) {
     const auth = authenticateRequest(req.headers.authorization)
     if (!auth) {
       fail(res, 401, 'unauthorized', 'unable to authenticate')
@@ -3622,6 +3718,20 @@ monitor.startCollector()
 // stopped. The installer keeps running in the guest; only the polling loop is
 // resumed here.
 appDeployments.resume()
+
+// Load the app repositories. A fresh database gets its catalog from here;
+// existing databases keep local edits and follow repository versions that have
+// not been customised. A repository failure is reported on the Apps page and
+// does not stop the controller from starting.
+try {
+  const repoReport = apps.syncAppRepos()
+  const totals = repoReport.totals
+  console.log(
+    `[apps] synced ${repoReport.sources.length} repository source(s): ${totals.created} created, ${totals.updated} updated, ${totals.adopted} adopted, ${totals.skipped} skipped, ${totals.errors} error(s)`
+  )
+} catch (error) {
+  console.error('[apps] could not sync app repositories:', error.message)
+}
 
 // Edge web traffic for the Analytics tab. The access log is read from Docker
 // (or CJ_TRAEFIK_ACCESS_LOG); the first run backfills the retention window in

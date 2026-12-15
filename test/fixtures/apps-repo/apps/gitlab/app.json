@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "gitlab",
+  "version": "1.0.0",
+  "name": "GitLab CE",
+  "category": "Dev",
+  "description": "GitLab Community Edition. Needs a large server (see the recommended size); sets the root password and external URL.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 4,
+    "memory": 8,
+    "disk": 100
+  },
+  "website": "https://about.gitlab.com",
+  "documentation": "https://docs.gitlab.com/ee/install/docker.html",
+  "tags": [
+    "git",
+    "dev",
+    "ci"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/gitlab.svg",
+  "install": "install.sh"
+}

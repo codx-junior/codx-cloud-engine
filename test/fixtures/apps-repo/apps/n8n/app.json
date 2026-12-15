@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "n8n",
+  "version": "1.0.0",
+  "name": "n8n",
+  "category": "Automation",
+  "description": "n8n workflow automation with persistent data. Creates the owner account in the browser on first visit.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://n8n.io",
+  "documentation": "https://docs.n8n.io/",
+  "tags": [
+    "automation",
+    "workflows",
+    "integrations"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/n8n.svg",
+  "install": "install.sh"
+}

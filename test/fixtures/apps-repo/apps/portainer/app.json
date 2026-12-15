@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "portainer",
+  "version": "1.0.0",
+  "name": "Portainer",
+  "category": "Containers",
+  "description": "Portainer CE for managing the server Docker daemon. Open it to create the first admin.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 30
+  },
+  "website": "https://www.portainer.io",
+  "documentation": "https://docs.portainer.io",
+  "tags": [
+    "containers",
+    "docker",
+    "admin"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/portainer.svg",
+  "install": "install.sh"
+}

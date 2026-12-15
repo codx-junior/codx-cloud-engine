@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "docker",
+  "version": "1.0.0",
+  "name": "Docker host",
+  "category": "Containers",
+  "description": "Docker Engine installed and enabled. No web front door; use the server SSH access to run containers.",
+  "image": "ubuntu-24.04",
+  "port": null,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 30
+  },
+  "website": "https://docs.docker.com",
+  "documentation": "https://docs.docker.com/engine/install/ubuntu/",
+  "tags": [
+    "containers",
+    "docker",
+    "host"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/docker.svg",
+  "install": "install.sh"
+}

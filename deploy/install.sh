@@ -29,9 +29,9 @@ if [[ ! -f package-lock.json ]]; then
 fi
 
 echo "==> packages"
-if ! command -v qemu-system-x86_64 >/dev/null || ! command -v qemu-img >/dev/null; then
+if ! command -v qemu-system-x86_64 >/dev/null || ! command -v qemu-img >/dev/null || ! command -v git >/dev/null; then
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils genisoimage openssl ca-certificates curl
+  DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils genisoimage openssl ca-certificates curl git
 fi
 
 download_verified() {

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "dsh",
+  "version": "1.0.0",
+  "name": "DeepSeek Harness (DSH)",
+  "category": "AI",
+  "description": "DeepSeek Harness web UI at /dsh behind nginx on port 80. DSH authenticates with its own process token and the usage output carries the tokenized launch URL.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://deepseek-harness.ai",
+  "documentation": "https://github.com/deepseek-ai/deepseek-harness",
+  "tags": [
+    "ai",
+    "agents",
+    "web"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/deepseek.svg",
+  "install": "install.sh"
+}

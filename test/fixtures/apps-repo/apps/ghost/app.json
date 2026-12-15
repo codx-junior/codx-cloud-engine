@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "ghost",
+  "version": "1.0.0",
+  "name": "Ghost",
+  "category": "CMS",
+  "description": "Ghost publishing platform with MariaDB. Open the URL to create the owner account.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 30
+  },
+  "website": "https://ghost.org",
+  "documentation": "https://ghost.org/docs/",
+  "tags": [
+    "cms",
+    "blog",
+    "publishing"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/ghost.svg",
+  "install": "install.sh"
+}

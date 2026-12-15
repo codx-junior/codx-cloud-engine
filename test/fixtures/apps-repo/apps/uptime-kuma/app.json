@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "uptime-kuma",
+  "version": "1.0.0",
+  "name": "Uptime Kuma",
+  "category": "Monitoring",
+  "description": "Uptime Kuma self-hosted monitoring. Persists its SQLite data and asks for the admin on first visit.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://uptime.kuma.pet",
+  "documentation": "https://github.com/louislam/uptime-kuma/wiki",
+  "tags": [
+    "monitoring",
+    "uptime",
+    "status"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/uptimekuma.svg",
+  "install": "install.sh"
+}

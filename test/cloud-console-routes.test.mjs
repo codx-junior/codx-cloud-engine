@@ -49,6 +49,7 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
     env: {
       ...process.env,
       CJ_CLOUD_DATA: dataDir,
+      CJ_APP_REPOS: path.join(ROOT, 'test', 'fixtures', 'apps-repo'),
       CJ_CLOUD_BIND: '127.0.0.1',
       CJ_CLOUD_PORT: String(port),
       CJ_CLOUD_LOCAL_PORT: String(localPort),
@@ -323,7 +324,6 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
        values (900, 1, 'security-test', 'security-test.vm.example', 'off', 7, 1, 'ubuntu-24.04', 1, 1, 1, 2, 20, 39000, 39001, '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z')`
     )
     .run()
-
   assert.equal((await fetch(`${base}/admin/security`)).status, 401)
   const securityOverview = await (await withSession(`${base}/admin/security`)).json()
   assert.ok(securityOverview.modes.includes('observe'))
@@ -448,19 +448,55 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.equal(appList.apps.length, 20)
   const dshApp = appList.apps.find((app) => app.id === 'dsh')
   assert.ok(dshApp, 'dsh app must be in the catalog')
+  assert.equal(dshApp.version, '1.0.0')
   assert.equal(dshApp.port, 80)
   assert.equal(dshApp.image.name, 'ubuntu-24.04')
   assert.match(dshApp.description, /process token|launch URL/i)
   assert.equal((await fetch(`${base}/v1/apps`)).status, 401)
   assert.equal((await fetch(`${base}/v1/apps/dsh`, { headers: projectAuth })).status, 200)
   assert.equal((await fetch(`${base}/v1/apps/missing`, { headers: projectAuth })).status, 404)
+  // The public catalog is the website's source of truth: no token, paginated,
+  // with the public tags and logo URLs, and still no installer script.
+  const publicApps = await fetch(`${base}/v1/public/apps?per_page=5`)
+  assert.equal(publicApps.status, 200)
+  const publicJson = await publicApps.json()
+  assert.equal(publicJson.apps.length, 5)
+  assert.equal(publicJson.meta.pagination.per_page, 5)
+  assert.equal(publicJson.meta.pagination.next_page, 2)
+  assert.ok(publicJson.apps.every((app) => Array.isArray(app.tags)))
+  assert.ok(publicJson.apps.some((app) => /^https:\/\//.test(app.logo_url || '')))
+  assert.equal(publicJson.apps[0].script, undefined)
+  const publicPage2 = await (await fetch(`${base}/v1/public/apps?per_page=5&page=2`)).json()
+  assert.notEqual(publicPage2.apps[0].id, publicJson.apps[0].id)
+  const publicCms = await (await fetch(`${base}/v1/public/apps?category=cms`)).json()
+  assert.ok(publicCms.apps.length >= 2)
+  assert.ok(publicCms.apps.every((app) => app.category.toLowerCase() === 'cms'))
+  const publicTag = await (await fetch(`${base}/v1/public/apps?tag=automation`)).json()
+  assert.ok(publicTag.apps.some((app) => app.id === 'n8n'))
+  assert.equal((await fetch(`${base}/v1/public/apps/dsh`)).status, 200)
+  assert.equal((await fetch(`${base}/v1/public/apps/missing`)).status, 404)
   assert.equal((await fetch(`${base}/v1/servers/999/app`, { headers: projectAuth })).status, 404)
+  assert.equal((await fetch(`${base}/v1/servers/999/app/status`, { headers: projectAuth })).status, 404)
+  const appReposResponse = await withSession(`${base}/admin/app-repos`)
+  assert.equal(appReposResponse.status, 200)
+  const appReposJson = await appReposResponse.json()
+  assert.ok(appReposJson.repos.some((repo) => repo.origin === 'env' && repo.apps_count === 20))
+  const appReposSync = await withSession(`${base}/admin/app-repos/sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh: false }),
+  })
+  assert.equal(appReposSync.status, 200)
+  const appReposSyncJson = await appReposSync.json()
+  assert.equal(appReposSyncJson.sync.totals.unchanged, 20)
   const createdApp = await withSession(`${base}/admin/apps`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       name: 'CRUD Test App',
       category: 'Test',
+      tags: ['test', 'crud'],
+      logo_url: 'https://example.test/crud.svg',
       script: 'cat > "$USAGE_FILE" <<EOF\nURL: https://$CJ_HOSTNAME/\nEOF\n',
     }),
   })
@@ -468,6 +504,8 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   const createdAppJson = await createdApp.json()
   assert.equal(createdAppJson.app.id, 'crud-test-app')
   assert.equal(createdAppJson.app.port, 80)
+  assert.deepEqual(createdAppJson.app.tags, ['test', 'crud'])
+  assert.equal(createdAppJson.app.logo_url, 'https://example.test/crud.svg')
   assert.match(createdAppJson.app.script, /USAGE_FILE/)
   const appAfterCreate = await fetch(`${base}/v1/apps/crud-test-app`, { headers: projectAuth })
   assert.equal(appAfterCreate.status, 200)
@@ -493,6 +531,33 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.deepEqual((await deploymentList.json()).deployments, [])
   assert.equal((await withSession(`${base}/admin/app-deployments/1`)).status, 404)
   assert.equal((await fetch(`${base}/admin/app-deployments`)).status, 401)
+  // A retained deployment answers the compact status check and exposes the
+  // done/ready signal on the app block of the server.
+  routeDb
+    .prepare("update servers set app_id = 'dsh', app_name = 'DeepSeek Harness (DSH)' where id = 900")
+    .run()
+  routeDb
+    .prepare(
+      `insert into server_app_deployments
+         (server_id, app_id, app_name, status, usage, output, created, updated, finished)
+       values (900, 'dsh', 'DeepSeek Harness (DSH)', 'succeeded', 'URL: https://security-test.vm.example/', 'installed', '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z', '2026-12-14T00:01:00Z')`
+    )
+    .run()
+  const appStatus = await fetch(`${base}/v1/servers/900/app/status`, { headers: projectAuth })
+  assert.equal(appStatus.status, 200)
+  const appStatusJson = await appStatus.json()
+  assert.equal(appStatusJson.status, 'succeeded')
+  assert.equal(appStatusJson.ready, true)
+  assert.equal(appStatusJson.done, true)
+  assert.equal(appStatusJson.finished, '2026-12-14T00:01:00Z')
+  assert.equal(appStatusJson.output, undefined, 'the status check stays log-free')
+  assert.equal(appStatusJson.usage, undefined, 'the status check stays log-free')
+  const appDetail = await (await fetch(`${base}/v1/servers/900/app`, { headers: projectAuth })).json()
+  assert.equal(appDetail.app.status, 'succeeded')
+  assert.equal(appDetail.app.ready, true)
+  const appServer = await (await fetch(`${base}/v1/servers/900`, { headers: projectAuth })).json()
+  assert.equal(appServer.server.app.status, 'succeeded')
+  assert.equal(appServer.server.app.ready, true)
   const unknownApp = await fetch(`${base}/v1/servers`, {
     method: 'POST',
     headers: { ...projectAuth, 'Content-Type': 'application/json' },

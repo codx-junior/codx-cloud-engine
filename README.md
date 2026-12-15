@@ -25,7 +25,7 @@ This repository contains the engine only. It does not include a tenant-facing po
 ## What it does
 
 - Creates, starts, stops, rebuilds and deletes KVM guests through a Hetzner-compatible subset of `/v1/*`.
-- Deploys the 20 built-in apps (WordPress, codx-junior, DeepSeek Harness, ...) with cloud-init installers, and keeps each app's usage output and installer log in SQLite.
+- Deploys apps from versioned app repositories (WordPress, codx-junior, DeepSeek Harness, ...) with cloud-init installers, and keeps each app's usage output and installer log in SQLite.
 - Gives each server a hostname on one shared edge IP; Traefik terminates TLS and routes by `Host()`.
 - Exposes an operator console at `/dashboard` with monitoring, volumes, server types, shares, routes, analytics, security rules, API keys and an in-browser SSH terminal.
 - Keeps state in SQLite under `var/cloud.db`.
@@ -107,7 +107,7 @@ The engine implements one project and one operator surface. A project token can 
 The operator console is at `/dashboard` and is protected by `CJ_ADMIN_PASSWORD`. It includes:
 
 - host and per-instance graphs (netdata plus process sampling);
-- server, volume, server-type, app deployment and host-share management (the Apps page lists all 20 presets and retained installer logs);
+- server, volume, server-type, app deployment and host-share management (the Apps page lists repository presets, sync sources and retained installer logs);
 - edge route and Traefik configuration views;
 - traffic analytics (click-built AND query filters, country/IP/source drilldowns, saved queries) and per-server security rules;
 - a platform guide at `/dashboard/docs` covering every console section, with the Analytics query syntax and examples;
@@ -130,7 +130,7 @@ Runtime data lives in `var/`: the SQLite database, base images, overlays, volume
 
 ## Apps
 
-`GET /v1/apps` returns the active app catalog (20 built-ins are seeded once, then editable through the Apps page and `/admin/apps`). Select one with `"app": "<id>"` in `POST /v1/servers` or from the **Create virtual server** form in the console. The DSH app installs DeepSeek Harness behind nginx on port 80; DSH authenticates with its own process token and the usage output contains the tokenized launch URL. Installer output is collected over qemu-guest-agent and stored in `server_app_deployments`; the server page and `/admin/app-deployments` keep it reviewable. See [docs/apps.md](docs/apps.md).
+`GET /v1/apps` returns the active app catalog. Apps are synchronised from repositories that follow the [codx-cloud-engine-apps](https://github.com/codx-junior/codx-cloud-engine-apps) format (`CJ_APP_REPOS` or **Dashboard › Apps › App repositories**) and the resulting rows are editable through the Apps page and `/admin/apps`. `GET /v1/public/apps` is the public, paginated view with tags and logo URLs for tenant-facing sites. Select one with `"app": "<id>"` in `POST /v1/servers` or from the **Create virtual server** form in the console. The DSH app installs DeepSeek Harness at `/dsh` behind nginx on port 80; DSH authenticates with its own process token and the usage output contains the tokenized launch URL. Installer output is collected over qemu-guest-agent and stored in `server_app_deployments`; the server page and `/admin/app-deployments` keep it reviewable. See [docs/apps.md](docs/apps.md) and [docs/operations.md](docs/operations.md).
 
 ## Health and tests
 

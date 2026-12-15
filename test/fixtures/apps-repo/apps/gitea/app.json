@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "gitea",
+  "version": "1.0.0",
+  "name": "Gitea",
+  "category": "Dev",
+  "description": "Gitea Git hosting with SQLite. Creates an admin user and leaves the install lock enabled.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 30
+  },
+  "website": "https://gitea.com",
+  "documentation": "https://docs.gitea.com/",
+  "tags": [
+    "git",
+    "dev",
+    "source"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/gitea.svg",
+  "install": "install.sh"
+}

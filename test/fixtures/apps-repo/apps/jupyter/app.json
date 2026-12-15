@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "jupyter",
+  "version": "1.0.0",
+  "name": "Jupyter",
+  "category": "AI",
+  "description": "JupyterLab (base notebook) with a generated access token and a work volume.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://jupyter.org",
+  "documentation": "https://jupyter-docker-stacks.readthedocs.io/",
+  "tags": [
+    "ai",
+    "notebooks",
+    "python"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/jupyter.svg",
+  "install": "install.sh"
+}

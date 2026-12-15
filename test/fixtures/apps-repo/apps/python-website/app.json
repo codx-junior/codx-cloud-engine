@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "python-website",
+  "version": "1.0.0",
+  "name": "Python website",
+  "category": "Website",
+  "description": "Flask application served by Gunicorn on port 80, managed by systemd.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://flask.palletsprojects.com",
+  "documentation": "https://flask.palletsprojects.com/en/stable/",
+  "tags": [
+    "website",
+    "python",
+    "flask"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/flask.svg",
+  "install": "install.sh"
+}

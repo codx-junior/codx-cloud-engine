@@ -22,8 +22,17 @@ The installation token at `var/token` is a full-access credential. Named API key
 The engine implements a single-project subset of the Hetzner Cloud v1 API: servers, volumes, SSH keys, images, server types, locations, datacenters, pricing, actions, apps and metadata. Unsupported resource families answer `501 unsupported` with the documented error shape.
 
 - `GET /v1/meta` is public and returns catalog metadata.
-- `GET /v1/apps` lists built-in application presets.
+- `GET /v1/apps` lists active application presets synchronised from the app
+  repositories (`CJ_APP_REPOS`); each app carries its semantic `version`.
+- `GET /v1/public/apps` is the public app catalog (pagination, category/tag/q
+  filters, tags and logo URLs, no installer scripts); `/v1/public/apps/:id`
+  returns one app.
 - `POST /v1/servers` accepts an optional `app` id and returns an action.
 - `GET /v1/servers/:id/app` returns the app deployment summary, usage output and installer log.
+- `GET /v1/servers/:id/app/status` is the compact status check for the app
+  install: `status` (`pending`, `running`, `succeeded`, `failed`), `ready`,
+  `done` (terminal), `finished` and the latest deployment id, without the
+  installer log. `ready` is true only for `succeeded`.
+  `app.status` and `app.ready` on `GET /v1/servers/:id` carry the same signal.
 
 See the [API reference](https://cloud.codx-junior.ai/docs) for request and response examples.

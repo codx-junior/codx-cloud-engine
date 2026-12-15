@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "grafana",
+  "version": "1.0.0",
+  "name": "Grafana",
+  "category": "Monitoring",
+  "description": "Grafana OSS with its data volume. Creates the admin account.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 30
+  },
+  "website": "https://grafana.com",
+  "documentation": "https://grafana.com/docs/",
+  "tags": [
+    "monitoring",
+    "dashboards",
+    "metrics"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/grafana.svg",
+  "install": "install.sh"
+}

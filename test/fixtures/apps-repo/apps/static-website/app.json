@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "static-website",
+  "version": "1.0.0",
+  "name": "Static website",
+  "category": "Website",
+  "description": "nginx serving a generated static page from /var/www/html on port 80.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 1,
+    "disk": 20
+  },
+  "website": "https://nginx.org",
+  "documentation": "https://nginx.org/en/docs/",
+  "tags": [
+    "website",
+    "static",
+    "nginx"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/nginx.svg",
+  "install": "install.sh"
+}

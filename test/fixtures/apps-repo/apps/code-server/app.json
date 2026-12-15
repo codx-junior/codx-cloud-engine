@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "code-server",
+  "version": "1.0.0",
+  "name": "code-server",
+  "category": "Dev",
+  "description": "VS Code in the browser (code-server) with a generated password and a project volume.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://coder.com",
+  "documentation": "https://coder.com/docs/code-server",
+  "tags": [
+    "dev",
+    "ide",
+    "editor"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/coder.svg",
+  "install": "install.sh"
+}

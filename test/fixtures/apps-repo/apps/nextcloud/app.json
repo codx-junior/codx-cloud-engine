@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "nextcloud",
+  "version": "1.0.0",
+  "name": "Nextcloud",
+  "category": "Files",
+  "description": "Nextcloud with MariaDB in the official containers. Creates the admin account and trusts the server hostname.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 60
+  },
+  "website": "https://nextcloud.com",
+  "documentation": "https://docs.nextcloud.com/",
+  "tags": [
+    "files",
+    "sync",
+    "storage"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/nextcloud.svg",
+  "install": "install.sh"
+}

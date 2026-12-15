@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "wordpress",
+  "version": "1.0.0",
+  "name": "WordPress",
+  "category": "CMS",
+  "description": "WordPress with nginx, PHP-FPM and MariaDB. Installs the site and a generated admin account.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://wordpress.org",
+  "documentation": "https://wordpress.org/documentation/",
+  "tags": [
+    "cms",
+    "blog",
+    "website"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/wordpress.svg",
+  "install": "install.sh"
+}

@@ -7,12 +7,15 @@ import os from 'node:os'
 import path from 'node:path'
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cj-cloud-apps-'))
+const ROOT = path.resolve(import.meta.dirname, '..')
 process.env.CJ_CLOUD_DATA = dataDir
 process.env.CJ_CLOUD_TOKEN = 'cj_apps_test_token'
+process.env.CJ_APP_REPOS = path.join(ROOT, 'test', 'fixtures', 'apps-repo')
 
 const apps = await import('../lib/apps.mjs')
 const { db } = await import('../lib/db.mjs')
 const deployments = await import('../lib/appDeployments.mjs')
+apps.syncAppRepos({ refresh: false })
 
 test('the catalog ships 20 unique apps with valid installers', (t) => {
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
@@ -25,6 +28,14 @@ test('the catalog ships 20 unique apps with valid installers', (t) => {
   }
   assert.ok(apps.findApp('WordPress'))
   assert.equal(apps.findApp('not-an-app'), null)
+  const wordpress = apps.findApp('wordpress')
+  assert.ok(wordpress.tags.includes('cms'), 'built-in apps carry public tags')
+  assert.match(wordpress.logo_url, /^https:\/\//, 'built-in apps carry a real logo URL')
+  assert.equal(wordpress.version, '1.0.0')
+  assert.equal(wordpress.source, process.env.CJ_APP_REPOS)
+  assert.equal(wordpress.source_path, 'apps/wordpress')
+  assert.equal(apps.appJson(wordpress).version, '1.0.0')
+  assert.match(apps.appDetailJson(wordpress).source, /apps-repo/)
   for (const app of list) {
     assert.equal(app.image, 'ubuntu-24.04')
     assert.ok(app.description.length > 10)
@@ -49,22 +60,27 @@ test('the catalog ships 20 unique apps with valid installers', (t) => {
   }
 })
 
-test('the DSH app listens on port 80 behind nginx and uses the DSH process token', (t) => {
+test('the DSH app listens on port 80 at /dsh behind nginx and uses the DSH process token', (t) => {
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
   const app = apps.findApp('dsh')
   assert.equal(app.port, 80)
   const script = apps.installScript(app, { hostname: 'harness.vm.example.test' })
   assert.match(script, /@deepseek-ai\/dsh/)
   assert.match(script, /dsh --profile web --no-open --host 127\.0\.0\.1 --port 3080/)
-  assert.match(script, /--trusted-host \$CJ_HOSTNAME --public-url https:\/\/\$CJ_HOSTNAME\//)
+  assert.match(script, /--trusted-host \$CJ_HOSTNAME --public-url https:\/\/\$CJ_HOSTNAME\/dsh\//)
   assert.match(script, /listen 80 default_server;/)
-  assert.match(script, /proxy_pass http:\/\/127\.0\.0\.1:3080;/)
+  assert.match(script, /location = \/dsh \{\s*return 301 \/dsh\/\$is_args\$args;/)
+  assert.match(script, /location \/dsh\/ \{\s*proxy_pass http:\/\/127\.0\.0\.1:3080\/;/)
+  assert.match(script, /proxy_cookie_path \/ \/dsh\/;/)
+  assert.match(script, /proxy_cookie_flags ~\.\* secure;/)
+  assert.match(script, /location = \/ \{\s*return 302 \/dsh\/;/)
   assert.doesNotMatch(script, /auth_basic/)
   assert.doesNotMatch(script, /htpasswd/)
   assert.doesNotMatch(script, /Basic auth username/)
   assert.match(script, /dsh web:/)
   assert.match(script, /DSH launch URL\s*\(contains the one-time process token\): \$LAUNCH_URL/)
   assert.match(script, /DSH authenticates with its process token/)
+  assert.match(script, /URL: https:\/\/\$CJ_HOSTNAME\/dsh\//)
   // The nginx package can start with its default site before the app config is
   // written; reload makes the generated site effective without a reboot.
   assert.match(script, /systemctl enable --now nginx/)
@@ -92,10 +108,14 @@ test('apps can be created, edited and removed through the catalog layer', (t) =>
     defaults: { cpus: 1, memory: 2, disk: 20 },
     website: 'https://example.test',
     documentation: '',
+    tags: ['custom', 'test'],
+    logo_url: 'https://example.test/logo.svg',
     script: 'echo "custom installer"\ncat > "$USAGE_FILE" <<EOF\nURL: https://$CJ_HOSTNAME/\nEOF',
   })
   assert.equal(created.id, 'custom-app')
   assert.equal(created.builtin, false)
+  assert.deepEqual(created.tags, ['custom', 'test'])
+  assert.equal(created.logo_url, 'https://example.test/logo.svg')
   assert.equal(apps.listApps().length, before + 1)
   assert.ok(apps.findActiveApp('custom-app'))
   assert.equal(apps.findActiveApp('Custom App')?.id, 'custom-app')
@@ -105,10 +125,15 @@ test('apps can be created, edited and removed through the catalog layer', (t) =>
     name: 'Custom App 2',
     description: 'edited',
     defaults: { cpus: 2, memory: 4, disk: 40 },
+    tags: 'cms, Blog',
+    logo_url: 'https://example.test/logo-2.svg',
   })
   assert.equal(updated.name, 'Custom App 2')
   assert.equal(updated.description, 'edited')
   assert.equal(updated.defaults.memory, 4)
+  assert.deepEqual(updated.tags, ['cms', 'blog'])
+  assert.equal(updated.logo_url, 'https://example.test/logo-2.svg')
+  assert.equal(apps.appJson(updated).tags.length, 2)
   assert.equal(apps.appNameConflict('Custom App 2', 'custom-app'), false)
   const removed = apps.deleteApp('custom-app')
   assert.equal(removed.deleted, true)
@@ -134,6 +159,9 @@ test('app deployment usage and logs are retained in SQLite', (t) => {
   const serverId = Number(info.lastInsertRowid)
   const deployment = deployments.createDeployment({ serverId, app: apps.findApp('dsh') })
   assert.equal(deployment.status, 'pending')
+  const pending = deployments.deploymentJson(deployment)
+  assert.equal(pending.ready, false)
+  assert.equal(pending.done, false)
   assert.equal(deployments.latestDeployment(serverId).id, deployment.id)
   // Simulate the collector's write. The real path is covered by the API tests
   // and uses the guest agent.
@@ -143,7 +171,12 @@ test('app deployment usage and logs are retained in SQLite', (t) => {
 
   const report = deployments.serverAppJson(serverId, { includeLog: true, includeHistory: true })
   assert.equal(report.id, 'dsh')
+  assert.equal(report.status, 'succeeded')
+  assert.equal(report.ready, true, 'the app-level projection carries the done/ready signal')
+  assert.equal(report.finished, at)
   assert.equal(report.deployment.status, 'succeeded')
+  assert.equal(report.deployment.ready, true)
+  assert.equal(report.deployment.done, true)
   assert.match(report.deployment.usage, /token=secret/)
   assert.equal(report.deployment.output, 'installer output')
   assert.equal(report.deployment.log, 'installer output')
