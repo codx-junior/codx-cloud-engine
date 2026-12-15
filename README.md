@@ -1,5 +1,6 @@
 # codx-cloud-engine
 
+<img src="./codx-junior-engine-logo.jpeg" width="400" />
 A single-host KVM cloud with a Hetzner Cloud v1-compatible API and an operator console. It turns one Linux host into a small IaaS: QEMU virtual machines, a private edge, TLS by hostname, SSH consoles, volumes, traffic analytics and per-server edge rules.
 
 This repository contains the engine only. It does not include a tenant-facing portal.
