@@ -32,8 +32,8 @@ This repository contains the engine only. It does not include a tenant-facing po
 ## Screenshots
 
 <p align="center">
-  <a href="https://cxj-cloud-engine.codx-junior.ai/screenshots"><img src="docs/public/screenshots/console-servers.webp" alt="Operator console: virtual server instances" width="49%"></a>
-  <a href="https://cxj-cloud-engine.codx-junior.ai/screenshots"><img src="docs/public/screenshots/console-apps.webp" alt="Application presets in the operator console" width="49%"></a>
+  <a href="https://cxj-cloud-engine.codx-junior.ai/screenshots"><img src="docs/public/media/screenshots/console-servers.webp" alt="Operator console: virtual server instances" width="49%"></a>
+  <a href="https://cxj-cloud-engine.codx-junior.ai/screenshots"><img src="docs/public/media/screenshots/console-apps.webp" alt="Application presets in the operator console" width="49%"></a>
 </p>
 
 <p align="center"><sub>Virtual server instances and application presets in the operator console. Tenant names, domains and catalog labels are anonymized.</sub></p>

@@ -51,8 +51,8 @@ Fill in the required hostnames, edge address and Traefik route file in `.env` be
 ## Screenshots
 
 <div class="home-screenshots">
-  <a href="/screenshots"><img src="/screenshots/console-servers.webp" alt="Operator console showing virtual server instances" loading="lazy"></a>
-  <a href="/screenshots"><img src="/screenshots/console-apps.webp" alt="Application presets in the operator console" loading="lazy"></a>
+  <a href="/screenshots"><img src="/media/screenshots/console-servers.webp" alt="Operator console showing virtual server instances" loading="lazy"></a>
+  <a href="/screenshots"><img src="/media/screenshots/console-apps.webp" alt="Application presets in the operator console" loading="lazy"></a>
 </div>
 
 [See all screenshots →](/screenshots)
