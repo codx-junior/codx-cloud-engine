@@ -215,8 +215,11 @@ the guest would keep showing "Welcome to nginx!" until a reboot.
 ## Editing the catalog
 
 Apps are data, not code. The console **Apps** page (`/dashboard/apps`) has a
-**new app** button, an edit form per app and a delete action. The admin API is
-the same source of truth:
+**new app** button, an edit form per app and a delete action. The catalog can
+be filtered by free text (id, name, category, description or tag) and by a tag
+select. **Sync latest apps** in the Catalog panel runs
+`POST /admin/app-repos/sync` immediately, so repository changes are loaded
+without waiting for a restart. The admin API is the same source of truth:
 
 | Method | Path | Purpose |
 | --- | --- | --- |

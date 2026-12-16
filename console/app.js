@@ -56,6 +56,7 @@ const state = {
     trafficRange: '24h',
     command: '',
   },
+  appFilters: { q: '', tag: '' },
   servers: [],
   volumes: [],
   actions: [],
@@ -1502,12 +1503,71 @@ function appReposHtml(repos) {
       .join('')}</tbody></table></div>`
 }
 
+function appTags(apps = state.apps || []) {
+  const tags = new Set()
+  for (const app of apps) {
+    for (const tag of Array.isArray(app?.tags) ? app.tags : []) {
+      const clean = String(tag || '').trim()
+      if (clean) tags.add(clean)
+    }
+  }
+  return [...tags].sort((left, right) => left.localeCompare(right))
+}
+
+function filterApps(apps = state.apps || []) {
+  const query = String(state.appFilters.q || '').trim().toLowerCase()
+  const tag = String(state.appFilters.tag || '').trim().toLowerCase()
+  return apps.filter((app) => {
+    const tagList = Array.isArray(app?.tags) ? app.tags.map((item) => String(item).toLowerCase()) : []
+    if (tag && !tagList.includes(tag)) return false
+    if (!query) return true
+    const haystack = [app?.id, app?.name, app?.category, app?.description, ...(Array.isArray(app?.tags) ? app.tags : [])]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(query)
+  })
+}
+
+function appFilterHtml() {
+  const tags = appTags()
+  return `<div class="filter-bar app-filter-bar">
+    <div class="filter-field grow"><label for="app-filter-q">Search apps</label><input id="app-filter-q" type="search" data-app-filter="q" value="${esc(state.appFilters.q)}" placeholder="name, id, category, description or tag"></div>
+    <div class="filter-field"><label for="app-filter-tag">Tag</label><select id="app-filter-tag" data-app-filter="tag"><option value="">All tags</option>${tags
+      .map((tag) => `<option value="${esc(tag)}" ${state.appFilters.tag === tag ? 'selected' : ''}>${esc(tag)}</option>`)
+      .join('')}</select></div>
+    <div class="filter-actions"><button class="act" type="button" data-app-filter-clear>Clear</button></div>
+  </div>`
+}
+
 function updateApps() {
-  const apps = state.apps || []
+  const allApps = state.apps || []
+  const tags = appTags(allApps)
+  if (state.appFilters.tag && !tags.includes(state.appFilters.tag)) state.appFilters.tag = ''
+  const tagSelect = $('#app-filter-tag')
+  if (tagSelect) {
+    const options = ['', ...tags]
+    const signature = options.join('\u0000')
+    if (tagSelect.dataset.options !== signature) {
+      tagSelect.dataset.options = signature
+      tagSelect.innerHTML = options
+        .map((tag) => `<option value="${esc(tag)}">${tag ? esc(tag) : 'All tags'}</option>`)
+        .join('')
+    }
+    tagSelect.value = state.appFilters.tag
+  }
+  const apps = filterApps(allApps)
   const catalog = $('#appCatalog')
-  if (catalog) catalog.innerHTML = apps.map(appCardHtml).join('') || '<div class="empty">No apps. Create one below.</div>'
+  if (catalog) {
+    catalog.innerHTML =
+      apps.map(appCardHtml).join('') ||
+      (allApps.length ? '<div class="empty">No apps match the filter.</div>' : '<div class="empty">No apps. Create one below.</div>')
+  }
   const count = $('#appCount')
-  if (count) count.textContent = `${apps.length} app${apps.length === 1 ? '' : 's'} · ${apps.filter((app) => app.builtin).length} from repositories`
+  if (count) {
+    const shown = apps.length === allApps.length ? `${apps.length}` : `${apps.length} of ${allApps.length}`
+    count.textContent = `${shown} ${allApps.length === 1 ? 'app' : 'apps'} · ${allApps.filter((app) => app.builtin).length} from repositories`
+  }
   const deployments = $('#appDeployments')
   if (deployments) deployments.innerHTML = appDeploymentsHtml(state.appDeployments || [])
   const repoList = $('#appRepoList')
@@ -1521,8 +1581,7 @@ function updateApps() {
   }
   const repoForm = $('#appRepoForm')
   if (repoForm) repoForm.style.display = state.appReposUnavailable ? 'none' : ''
-  const repoButton = $('#appReposSync')
-  if (repoButton) repoButton.disabled = state.appReposUnavailable
+  for (const button of $$('[data-app-sync]')) button.disabled = state.appReposUnavailable
   const repoCount = $('#appRepoCount')
   if (repoCount) {
     repoCount.textContent = state.appReposUnavailable
@@ -1550,8 +1609,14 @@ function renderApps() {
     <section class="panel">
       <div class="panel-head">
         <div><h3>Catalog</h3><p id="appCount"></p></div>
-        <button class="act" type="button" data-app-new>new app</button>
+        <div class="row-actions">
+          <button class="act" type="button" id="appCatalogSync" data-app-sync title="Pull the latest app definitions from the configured repositories">sync latest apps</button>
+          <button class="act" type="button" data-app-new>new app</button>
+        </div>
       </div>
+      ${appFilterHtml()}
+      <div class="err" id="appCatalogErr" style="display:none"></div>
+      <div class="ok" id="appCatalogOk" style="display:none"></div>
       <div class="app-grid" id="appCatalog"></div>
     </section>
     <section class="panel">
@@ -1576,7 +1641,7 @@ function renderApps() {
           <p>Load apps from local folders or git repositories that follow the app format. Repository updates follow automatically unless the app has local edits.</p>
           <p id="appRepoCount"></p>
         </div>
-        <button class="act" type="button" id="appReposSync">sync repositories</button>
+        <button class="act" type="button" id="appReposSync" data-app-sync>sync repositories</button>
       </div>
       <div id="appRepoList"></div>
       <form id="appRepoForm">
@@ -1619,6 +1684,7 @@ function renderApps() {
       <div id="appDeployments"></div>
     </section>`
   bindFilters(view)
+  bindAppFilters(view)
   bindAppForm()
   bindAppRepos()
   bindAppFromGit()
@@ -1674,7 +1740,6 @@ function bindAppForm() {
 
 function bindAppRepos() {
   const form = $('#appRepoForm')
-  const syncButton = $('#appReposSync')
   if (form) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault()
@@ -1703,32 +1768,63 @@ function bindAppRepos() {
       }
     })
   }
-  if (syncButton) {
-    syncButton.addEventListener('click', async () => {
-      showFormError('#appRepoErr', null)
-      showFormOk('#appRepoOk', null)
-      syncButton.disabled = true
-      try {
-        const result = await adminJson('/admin/app-repos/sync', {
-          method: 'POST',
-          body: JSON.stringify({ force: false }),
-        })
-        await refreshStatic()
-        updateApps()
-        const totals = result.sync?.totals
-        showFormOk(
-          '#appRepoOk',
-          totals
-            ? `Synced: ${totals.created} created, ${totals.updated} updated, ${totals.adopted} adopted, ${totals.unchanged} unchanged, ${totals.skipped} skipped, ${totals.errors} error(s).`
-            : 'Repositories synced.'
-        )
-      } catch (error) {
-        showFormError('#appRepoErr', error)
-      } finally {
-        syncButton.disabled = false
-      }
-    })
+  for (const button of $$('[data-app-sync]')) {
+    button.addEventListener('click', () => syncAppRepos(button))
   }
+}
+
+async function syncAppRepos(button) {
+  const target = button?.id === 'appCatalogSync' ? { err: '#appCatalogErr', ok: '#appCatalogOk' } : { err: '#appRepoErr', ok: '#appRepoOk' }
+  showFormError(target.err, null)
+  showFormOk(target.ok, null)
+  const label = button?.textContent || ''
+  if (button) {
+    button.disabled = true
+    button.textContent = 'syncing…'
+  }
+  try {
+    const result = await adminJson('/admin/app-repos/sync', {
+      method: 'POST',
+      body: JSON.stringify({ force: false }),
+    })
+    await refreshStatic()
+    updateApps()
+    const totals = result.sync?.totals
+    showFormOk(
+      target.ok,
+      totals
+        ? `Synced: ${totals.created} created, ${totals.updated} updated, ${totals.adopted} adopted, ${totals.unchanged} unchanged, ${totals.skipped} skipped, ${totals.errors} error(s).`
+        : 'Repositories synced.'
+    )
+  } catch (error) {
+    showFormError(target.err, error)
+  } finally {
+    if (button) {
+      button.disabled = state.appReposUnavailable
+      button.textContent = label || 'sync latest apps'
+    }
+  }
+}
+
+function bindAppFilters(root) {
+  for (const element of $$('[data-app-filter]', root)) {
+    const key = element.dataset.appFilter
+    const apply = () => {
+      state.appFilters[key] = element.value
+      updateApps()
+    }
+    if (element.tagName === 'INPUT') element.addEventListener('input', debounce(apply, 200))
+    else element.addEventListener('change', apply)
+  }
+  const clear = $('[data-app-filter-clear]', root)
+  clear?.addEventListener('click', () => {
+    state.appFilters = { q: '', tag: '' }
+    const query = $('#app-filter-q', root)
+    const tag = $('#app-filter-tag', root)
+    if (query) query.value = ''
+    if (tag) tag.value = ''
+    updateApps()
+  })
 }
 
 function bindAppFromGit() {
