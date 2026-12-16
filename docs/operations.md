@@ -157,6 +157,12 @@ engine sends the complete catalog and disables the plugin's own defaults so
 every trap can be edited without a plugin or Traefik restart. Edits are stored
 in `canary_responses` and are written into the generated middleware on save.
 
+The mode controls callback behavior while the decoy content stays the same:
+**canary** inserts the agent hint and a freshly signed callback URL, so a probe
+that follows the URL is recorded; **decoy** omits the dynamic callback URL and
+agent hint and therefore records no callbacks. Trap responses are counted from
+the access log in both modes.
+
 The signing secret is part of the generated Traefik route document, so `cj-cloud.yaml` is written with mode `0600`. Rotating the signing secret invalidates previously issued callback tokens.
 
 Hosts routed by other Traefik file-provider documents (for example a separate marketing-site edge) are outside this integration; attach the middleware there or move those routes under the engine if they should be covered automatically.

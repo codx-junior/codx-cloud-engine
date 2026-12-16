@@ -164,6 +164,9 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.match(appSource, /data-canary-collect/)
   assert.match(appSource, /admin\/canary\/responses/)
   assert.match(appSource, /id="canaryResponseForm"/)
+  assert.match(appSource, /id="canaryModeHelp"/)
+  assert.match(appSource, /function canaryModeSummary/)
+  assert.match(appSource, /callbacks are not recorded/)
   // Selecting terminal output copies it and flashes the badge.
   assert.match(appSource, /onSelectionChange/)
   assert.match(appSource, /copyTerminalSelection/)

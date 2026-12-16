@@ -4634,7 +4634,8 @@ function renderCanary() {
         <p class="small">Host prerequisites: Traefik must declare the local <code>agent-canary</code> plugin and the callback collector must be running. Saving here rewrites the middleware and callback route for every engine-managed host.</p>
         <form id="canarySettingsForm">
           <div><label style="display:flex;align-items:center;gap:.4rem;color:var(--text);font-size:13px"><input type="checkbox" name="enabled" style="width:auto"> enabled</label></div>
-          <div><label for="canary-mode">Mode</label><select id="canary-mode" name="mode"><option value="canary">canary</option><option value="decoy">decoy</option></select></div>
+          <div><label for="canary-mode">Mode</label><select id="canary-mode" name="mode" aria-describedby="canaryModeHelp"><option value="canary">canary</option><option value="decoy">decoy</option></select></div>
+          <div class="wide"><p class="small" id="canaryModeHelp"><strong>canary</strong> serves the decoy with its agent hint and a signed callback URL generated per request; a probe that follows the URL is recorded as a callback. <strong>decoy</strong> serves the same decoy templates but emits no callback URL or agent hint, so callbacks are not recorded. Trap responses are counted from the access log in both modes.</p></div>
           <div><label for="canary-callback-host">Callback host</label><input id="canary-callback-host" name="callback_host" placeholder="canary.${esc(EDGE_ZONE || 'example.test')}" autocomplete="off" spellcheck="false"></div>
           <div><label for="canary-collector-url">Collector URL</label><input id="canary-collector-url" name="collector_url" placeholder="http://10.201.0.1:18790" autocomplete="off" spellcheck="false"></div>
           <div><label for="canary-ttl">Token TTL (seconds)</label><input id="canary-ttl" name="token_ttl_seconds" type="number" min="60" max="604800" step="1"></div>
@@ -4960,6 +4961,12 @@ function canarySecretLabel(info) {
   return `${info.source || 'configured'}${info.path ? ` · ${info.path}` : ''}`
 }
 
+function canaryModeSummary(mode) {
+  return mode === 'decoy'
+    ? 'decoy · decoy only, no callback URL or agent hint (callbacks not recorded)'
+    : 'canary · decoy + signed callback URL and agent hint (callbacks recorded)'
+}
+
 function canarySetupStatusHtml(data) {
   const collector = data.collector || {}
   const traffic = data.traffic || {}
@@ -4974,6 +4981,7 @@ function canarySetupStatusHtml(data) {
         : 'not polled yet'
   const trafficState = `${traffic.enabled ? 'collecting' : 'disabled'} · ${formatNumber(traffic.stored || 0)} event(s) stored`
   const rows = [
+    ['Mode', canaryModeSummary(data.settings?.mode)],
     ['Signing secret', canarySecretLabel(secrets.signing)],
     ['Collector admin token', canarySecretLabel(secrets.admin_token)],
     ['Collector poll', collectorState],
