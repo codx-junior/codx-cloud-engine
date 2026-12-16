@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "directus",
+  "version": "1.0.0",
+  "name": "Directus",
+  "category": "Mobile backend",
+  "description": "Directus headless data platform with PostgreSQL and automatic REST and GraphQL APIs. Manage content and app data, roles, users and files for mobile and web apps.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 30
+  },
+  "website": "https://directus.io",
+  "documentation": "https://directus.io/docs/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "mobile-development",
+    "backend",
+    "cms",
+    "api",
+    "database"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/directus.svg",
+  "install": "install.sh"
+}

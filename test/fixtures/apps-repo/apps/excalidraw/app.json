@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "excalidraw",
+  "version": "1.0.0",
+  "name": "Excalidraw",
+  "category": "Whiteboard",
+  "description": "Excalidraw hand-drawn style whiteboard for wireframes, diagrams, flows and visual content. Runs as a private self-hosted editor with PNG, SVG and source-file export.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://excalidraw.com",
+  "documentation": "https://plus.excalidraw.com/docs/self-hosting/excalidraw-open-source-selfhosting",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "content-creation",
+    "whiteboard",
+    "diagrams",
+    "design"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/excalidraw.svg",
+  "install": "install.sh"
+}

@@ -10,7 +10,7 @@ chooses what runs on it. Use both together when needed.
 
 The catalog is synchronised from app repositories that follow the
 [codx-cloud-engine-apps](https://github.com/codx-junior/codx-cloud-engine-apps)
-format and remains operator-owned. The official repository supplies the 40
+format and remains operator-owned. The official repository supplies the 50
 built-in presets; any local folder or git repository in the same format can be
 added as another source. `GET /v1/apps` lists active apps; `GET /v1/apps/:id`
 returns one by id or name. The **public, token-free catalog** for marketing
@@ -157,6 +157,16 @@ project token and accepts only remote git URLs.
 | `postiz` | Marketing | Postiz social media scheduling across channels |
 | `bookstack` | Knowledge base | BookStack team wiki and documentation |
 | `umami` | Analytics | Umami privacy-first website analytics |
+| `mastodon` | Social media | Mastodon federated social network with PostgreSQL and Redis |
+| `peertube` | Social media | PeerTube federated video platform with PostgreSQL and Redis |
+| `linkstack` | Social media | LinkStack link-in-bio page builder |
+| `penpot` | Design | Penpot design and prototyping workspace |
+| `castopod` | Podcasting | Castopod podcast hosting with MySQL, Redis and federation |
+| `excalidraw` | Whiteboard | Excalidraw hand-drawn whiteboard and diagram editor |
+| `pocketbase` | Mobile backend | PocketBase SQLite backend with auth, storage and REST APIs |
+| `directus` | Mobile backend | Directus headless data platform with PostgreSQL |
+| `appsmith` | App builder | Appsmith low-code internal and mobile-friendly app builder |
+| `nocodb` | No-code database | NocoDB spreadsheet-style no-code database and API |
 
 The entrepreneur-focused apps carry the `entrepreneur` tag (alongside tags such
 as `business`, `sales`, `finance` and `marketing`) so the portal can present

@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "nocodb",
+  "version": "1.0.0",
+  "name": "NocoDB",
+  "category": "No-code database",
+  "description": "NocoDB no-code database and Airtable alternative with a spreadsheet UI, forms, views, roles and REST APIs. Useful as a fast backend for mobile and internal apps.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://nocodb.com",
+  "documentation": "https://docs.nocodb.com/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "mobile-development",
+    "no-code",
+    "database",
+    "backend",
+    "api"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/nocodb.svg",
+  "install": "install.sh"
+}

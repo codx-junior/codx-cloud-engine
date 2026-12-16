@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "appsmith",
+  "version": "1.0.0",
+  "name": "Appsmith",
+  "category": "App builder",
+  "description": "Appsmith low-code app builder for internal tools, client portals and mobile-friendly dashboards. Connect databases and APIs, then drag and drop the interface.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 4,
+    "memory": 8,
+    "disk": 60
+  },
+  "website": "https://www.appsmith.com",
+  "documentation": "https://docs.appsmith.com/getting-started/setup/installation-guides/docker",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "mobile-development",
+    "app-builder",
+    "low-code",
+    "internal-tools"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/appsmith.svg",
+  "install": "install.sh"
+}

@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "linkstack",
+  "version": "1.0.0",
+  "name": "LinkStack",
+  "category": "Social media",
+  "description": "LinkStack link-in-bio page builder for one-page profiles, social links, buttons and contact details. A self-hosted Linktree alternative with its own admin.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://linkstack.org",
+  "documentation": "https://docs.linkstack.org/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "social-media",
+    "links",
+    "bio",
+    "profile"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/linkstack.svg",
+  "install": "install.sh"
+}

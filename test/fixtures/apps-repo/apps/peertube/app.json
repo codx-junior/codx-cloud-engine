@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "peertube",
+  "version": "1.0.0",
+  "name": "PeerTube",
+  "category": "Social media",
+  "description": "PeerTube federated video platform with PostgreSQL and Redis. Upload, publish and share video channels with built-in comments, playlists and ActivityPub federation.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 4,
+    "memory": 8,
+    "disk": 100
+  },
+  "website": "https://joinpeertube.org",
+  "documentation": "https://docs.joinpeertube.org/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "social-media",
+    "video",
+    "content",
+    "federation"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/peertube.svg",
+  "install": "install.sh"
+}

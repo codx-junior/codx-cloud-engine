@@ -1,6 +1,6 @@
 ---
 layout: home
-description: "A single-host KVM cloud engine with a Hetzner-compatible API, operator console and 40 application presets."
+description: "A single-host KVM cloud engine with a Hetzner-compatible API, operator console and 50 application presets."
 hero:
   name: codx-cloud-engine
   text: KVM cloud in a box

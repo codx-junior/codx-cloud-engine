@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "castopod",
+  "version": "1.0.0",
+  "name": "Castopod",
+  "category": "Podcasting",
+  "description": "Castopod podcasting platform with MySQL, Redis and ActivityPub federation. Publish episodes, host audio and video clips and manage subscribers from one place.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://castopod.org",
+  "documentation": "https://docs.castopod.org/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "content-creation",
+    "podcast",
+    "audio",
+    "video",
+    "federation"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/castopod.svg",
+  "install": "install.sh"
+}

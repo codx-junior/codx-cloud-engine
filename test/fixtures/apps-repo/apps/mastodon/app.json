@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "mastodon",
+  "version": "1.0.0",
+  "name": "Mastodon",
+  "category": "Social media",
+  "description": "Mastodon federated social network with PostgreSQL, Redis and a generated administrator account. Run your own community timeline and ActivityPub identity.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 60
+  },
+  "website": "https://joinmastodon.org",
+  "documentation": "https://docs.joinmastodon.org/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "social-media",
+    "social",
+    "community",
+    "federation"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/mastodon.svg",
+  "install": "install.sh"
+}

@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "penpot",
+  "version": "1.0.0",
+  "name": "Penpot",
+  "category": "Design",
+  "description": "Penpot open-source design and prototyping workspace for UI, websites, diagrams and content visuals. Real-time collaboration with a self-hosted admin console.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 4,
+    "memory": 8,
+    "disk": 60
+  },
+  "website": "https://penpot.app",
+  "documentation": "https://help.penpot.app/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "content-creation",
+    "design",
+    "figma",
+    "prototyping"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/penpot.svg",
+  "install": "install.sh"
+}

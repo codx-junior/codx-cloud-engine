@@ -448,7 +448,7 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   const appList = await (
     await fetch(`${base}/v1/apps?per_page=50`, { headers: projectAuth })
   ).json()
-  assert.equal(appList.apps.length, 40)
+  assert.equal(appList.apps.length, 50)
   const dshApp = appList.apps.find((app) => app.id === 'dsh')
   assert.ok(dshApp, 'dsh app must be in the catalog')
   assert.equal(dshApp.version, '1.0.0')
@@ -485,7 +485,7 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   const appReposJson = await appReposResponse.json()
   const officialRepo = appReposJson.repos.find((repo) => repo.origin === 'official')
   assert.ok(officialRepo)
-  assert.equal(officialRepo.apps_count, 40)
+  assert.equal(officialRepo.apps_count, 50)
   assert.equal(officialRepo.protected, true)
   const removeOfficial = await withSession(`${base}/admin/app-repos/${officialRepo.id}`, {
     method: 'DELETE',
@@ -498,7 +498,7 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   })
   assert.equal(appReposSync.status, 200)
   const appReposSyncJson = await appReposSync.json()
-  assert.equal(appReposSyncJson.sync.totals.unchanged, 40)
+  assert.equal(appReposSyncJson.sync.totals.unchanged, 50)
   // A catalog app can be created from a repository URL (the console's "create
   // app from git repository" form uses POST /admin/apps/from-repo).
   const sourceRepo = path.join(dataDir, 'source-app')
