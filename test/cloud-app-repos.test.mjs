@@ -182,6 +182,6 @@ test('sync creates repository apps, follows updates and preserves local edits', 
 test('the official fixture repo is still loadable', () => {
   const loaded = appRepos.loadAppRepository(FIXTURE, { refresh: false })
   assert.equal(loaded.errors.length, 0)
-  assert.equal(loaded.apps.length, 20)
+  assert.equal(loaded.apps.length, 40)
   assert.ok(loaded.apps.some((app) => app.id === 'dsh' && app.script.includes('location /dsh/')))
 })

@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "drupal",
+  "version": "1.0.0",
+  "name": "Drupal",
+  "category": "CMS",
+  "description": "Drupal with MySQL for enterprise content, business websites and structured publishing. The installer prepares the database and opens the setup wizard.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 30
+  },
+  "website": "https://www.drupal.org",
+  "documentation": "https://www.drupal.org/docs",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "cms",
+    "website",
+    "content",
+    "blog"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/drupal.svg",
+  "install": "install.sh"
+}

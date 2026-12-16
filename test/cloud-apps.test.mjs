@@ -18,14 +18,23 @@ const { db } = await import('../lib/db.mjs')
 const deployments = await import('../lib/appDeployments.mjs')
 apps.syncAppRepos({ refresh: false })
 
-test('the catalog ships 20 unique apps with valid installers', (t) => {
+test('the catalog ships 40 unique apps with valid installers', (t) => {
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
   const list = apps.listApps()
-  assert.equal(list.length, 20)
-  assert.equal(new Set(list.map((app) => app.id)).size, 20)
-  assert.equal(new Set(list.map((app) => app.name)).size, 20)
+  assert.equal(list.length, 40)
+  assert.equal(new Set(list.map((app) => app.id)).size, 40)
+  assert.equal(new Set(list.map((app) => app.name)).size, 40)
   for (const id of ['dsh', 'wordpress', 'codx-junior', 'static-website', 'nodejs-website', 'python-website', 'postgresql', 'redis']) {
     assert.ok(apps.findApp(id), `missing app ${id}`)
+  }
+  const entrepreneur = list.filter((app) => app.tags.includes('entrepreneur'))
+  assert.equal(entrepreneur.length, 20, 'the entrepreneur catalog has twenty apps')
+  for (const app of entrepreneur) {
+    assert.ok(app.tags.includes('business'), `${app.id} is a business app`)
+    assert.equal(app.port, 80, `${app.id} has a web front door`)
+  }
+  for (const id of ['online-store', 'appointments', 'crm', 'invoicing', 'email-marketing', 'helpdesk', 'project-management', 'time-tracking', 'online-courses', 'contracts', 'odoo', 'prestashop', 'nitropage', 'drupal', 'mautic', 'akaunting', 'chatwoot', 'postiz', 'bookstack', 'umami']) {
+    assert.ok(apps.findApp(id), `missing entrepreneur app ${id}`)
   }
   assert.ok(apps.findApp('WordPress'))
   assert.equal(apps.findApp('not-an-app'), null)

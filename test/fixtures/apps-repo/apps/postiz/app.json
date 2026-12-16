@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "postiz",
+  "version": "1.0.0",
+  "name": "Postiz",
+  "category": "Marketing",
+  "description": "Postiz social media scheduler for planning, scheduling and publishing content across channels. Runs with PostgreSQL, Redis and the Temporal workflow engine.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 4,
+    "memory": 8,
+    "disk": 80
+  },
+  "website": "https://postiz.com",
+  "documentation": "https://docs.postiz.com/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "social",
+    "marketing",
+    "scheduling",
+    "content"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/postiz.svg",
+  "install": "install.sh"
+}

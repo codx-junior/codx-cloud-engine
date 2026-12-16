@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "online-courses",
+  "version": "1.0.0",
+  "name": "Online Courses",
+  "category": "Education",
+  "description": "WordPress with Tutor LMS installed and active, nginx, PHP-FPM and MariaDB. Create courses, lessons, quizzes and sell access from one admin.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://tutorlms.com",
+  "documentation": "https://docs.themeum.com/tutor-lms/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "courses",
+    "education",
+    "training",
+    "membership"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/online-courses.svg",
+  "install": "install.sh"
+}

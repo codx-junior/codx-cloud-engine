@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "prestashop",
+  "version": "1.0.0",
+  "name": "PrestaShop",
+  "category": "E-commerce",
+  "description": "PrestaShop storefront with MySQL and automatic installation. Includes a generated administrator login and a back office for products, orders and payments.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://www.prestashop.com",
+  "documentation": "https://docs.prestashop-project.org/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "ecommerce",
+    "store",
+    "sales",
+    "shop",
+    "payments"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/prestashop.svg",
+  "install": "install.sh"
+}

@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "time-tracking",
+  "version": "1.0.0",
+  "name": "Time Tracking",
+  "category": "Time tracking",
+  "description": "Kimai time tracker with MySQL, a generated administrator account and persistent data. Track billable hours, projects, customers and exports.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://www.kimai.org",
+  "documentation": "https://www.kimai.org/documentation/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "time-tracking",
+    "billing",
+    "productivity",
+    "timesheets"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/time-tracking.svg",
+  "install": "install.sh"
+}

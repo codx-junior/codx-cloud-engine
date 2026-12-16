@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "odoo",
+  "version": "1.0.0",
+  "name": "Odoo Business Suite",
+  "category": "Business suite",
+  "description": "Odoo Community for CRM, sales, invoicing, accounting, inventory, projects, website and more. PostgreSQL-backed with a prepared database and generated administrator login.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 60
+  },
+  "website": "https://www.odoo.com",
+  "documentation": "https://www.odoo.com/documentation/18.0/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "erp",
+    "crm",
+    "accounting",
+    "inventory",
+    "sales"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/odoo.svg",
+  "install": "install.sh"
+}

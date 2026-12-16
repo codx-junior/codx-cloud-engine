@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "mautic",
+  "version": "1.0.0",
+  "name": "Mautic",
+  "category": "Marketing",
+  "description": "Mautic marketing automation for lead nurturing, campaigns, email sequences, forms and landing pages. Runs with MySQL, web, cron and queue worker containers.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://www.mautic.org",
+  "documentation": "https://docs.mautic.org/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "marketing",
+    "automation",
+    "email",
+    "leads"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/mautic.svg",
+  "install": "install.sh"
+}

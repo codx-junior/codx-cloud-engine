@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "online-store",
+  "version": "1.0.0",
+  "name": "Online Store",
+  "category": "E-commerce",
+  "description": "WooCommerce store on WordPress with nginx, PHP-FPM and MariaDB. Installs the store, a generated admin account and the Storefront theme so you can start selling.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://woocommerce.com",
+  "documentation": "https://woocommerce.com/documentation/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "ecommerce",
+    "store",
+    "sales",
+    "website",
+    "payments"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/woocommerce.svg",
+  "install": "install.sh"
+}

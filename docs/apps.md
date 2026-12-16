@@ -10,7 +10,7 @@ chooses what runs on it. Use both together when needed.
 
 The catalog is synchronised from app repositories that follow the
 [codx-cloud-engine-apps](https://github.com/codx-junior/codx-cloud-engine-apps)
-format and remains operator-owned. The official repository supplies the 20
+format and remains operator-owned. The official repository supplies the 40
 built-in presets; any local folder or git repository in the same format can be
 added as another source. `GET /v1/apps` lists active apps; `GET /v1/apps/:id`
 returns one by id or name. The **public, token-free catalog** for marketing
@@ -137,6 +137,30 @@ project token and accepts only remote git URLs.
 | `docker` | Containers | Docker Engine only |
 | `postgresql` | Database | PostgreSQL with generated password and an `app` database |
 | `redis` | Database | Redis with generated `requirepass` on loopback |
+| `online-store` | E-commerce | WooCommerce store on WordPress, nginx, PHP-FPM and MariaDB |
+| `appointments` | Scheduling | Easy!Appointments booking site with MySQL |
+| `crm` | CRM | EspoCRM for leads, contacts, companies and pipeline |
+| `invoicing` | Finance | Invoice Ninja for invoices, quotes and client payments |
+| `email-marketing` | Marketing | Listmonk newsletter and campaign manager with PostgreSQL |
+| `helpdesk` | Support | FreeScout shared inbox and ticketing with MariaDB |
+| `project-management` | Project management | Vikunja projects, tasks and team lists on SQLite |
+| `time-tracking` | Time tracking | Kimai billable hours and timesheets with MySQL |
+| `online-courses` | Education | WordPress with Tutor LMS for courses and lessons |
+| `contracts` | Documents | DocuSeal contracts, forms and e-signatures on SQLite |
+| `odoo` | Business suite | Odoo ERP/CRM, sales, invoicing, inventory and website |
+| `prestashop` | E-commerce | PrestaShop storefront with MySQL and automatic installation |
+| `nitropage` | Website builder | Nitropage visual drag-and-drop website builder |
+| `drupal` | CMS | Drupal enterprise CMS with MySQL |
+| `mautic` | Marketing | Mautic marketing automation, campaigns and lead nurturing |
+| `akaunting` | Finance | Akaunting accounting and bookkeeping |
+| `chatwoot` | Support | Chatwoot live chat, shared inbox and website widget |
+| `postiz` | Marketing | Postiz social media scheduling across channels |
+| `bookstack` | Knowledge base | BookStack team wiki and documentation |
+| `umami` | Analytics | Umami privacy-first website analytics |
+
+The entrepreneur-focused apps carry the `entrepreneur` tag (alongside tags such
+as `business`, `sales`, `finance` and `marketing`) so the portal can present
+them as a business-ready catalog.
 
 Apps that serve HTTP listen on guest port 80 so the existing edge route works.
 The two databases and the Docker host do not take over port 80.

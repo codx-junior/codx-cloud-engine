@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "project-management",
+  "version": "1.0.0",
+  "name": "Project Management",
+  "category": "Project management",
+  "description": "Vikunja for projects, tasks, lists, deadlines and team collaboration. Runs on SQLite with persistent files and enables registration for the first account.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://vikunja.io",
+  "documentation": "https://vikunja.io/docs/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "projects",
+    "tasks",
+    "clients",
+    "productivity"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/vikunja.svg",
+  "install": "install.sh"
+}

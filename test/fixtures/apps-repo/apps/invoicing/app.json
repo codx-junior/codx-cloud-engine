@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "invoicing",
+  "version": "1.0.0",
+  "name": "Invoicing",
+  "category": "Finance",
+  "description": "Invoice Ninja for invoices, quotes, estimates, client portals and online payments. Runs with MySQL, nginx and a generated administrator login.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://www.invoiceninja.com",
+  "documentation": "https://invoiceninja.github.io/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "invoicing",
+    "finance",
+    "payments",
+    "billing"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/invoiceninja.svg",
+  "install": "install.sh"
+}

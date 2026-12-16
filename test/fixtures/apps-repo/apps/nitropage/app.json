@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "nitropage",
+  "version": "1.0.0",
+  "name": "Nitropage",
+  "category": "Website builder",
+  "description": "Nitropage visual drag-and-drop website builder with reusable sections, revisions, blueprints and a built-in admin. Runs on SQLite with persistent data.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://nitropage.org",
+  "documentation": "https://nitropage.org/docs",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "website",
+    "builder",
+    "cms",
+    "no-code"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/nitropage.svg",
+  "install": "install.sh"
+}

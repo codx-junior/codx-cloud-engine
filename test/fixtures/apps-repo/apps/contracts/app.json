@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "contracts",
+  "version": "1.0.0",
+  "name": "Contracts and E-sign",
+  "category": "Documents",
+  "description": "DocuSeal for contracts, proposals, forms and legally binding e-signatures. Runs on SQLite with persistent data and a mobile-friendly signing flow.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://www.docuseal.com",
+  "documentation": "https://www.docuseal.com/docs",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "contracts",
+    "esign",
+    "documents",
+    "legal"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/contracts.svg",
+  "install": "install.sh"
+}

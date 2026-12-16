@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "email-marketing",
+  "version": "1.0.0",
+  "name": "Email Marketing",
+  "category": "Marketing",
+  "description": "Listmonk newsletter and campaign manager with PostgreSQL. Creates the administrator account and gives you lists, templates and campaign analytics.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 30
+  },
+  "website": "https://listmonk.app",
+  "documentation": "https://listmonk.app/docs/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "email",
+    "marketing",
+    "newsletter",
+    "campaigns"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/listmonk.svg",
+  "install": "install.sh"
+}

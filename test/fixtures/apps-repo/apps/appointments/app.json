@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "appointments",
+  "version": "1.0.0",
+  "name": "Appointments",
+  "category": "Scheduling",
+  "description": "Easy!Appointments booking site with a MySQL database. Open the URL to complete the setup wizard, then share your booking page with customers.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://easyappointments.org",
+  "documentation": "https://easyappointments.org/documentation/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "bookings",
+    "appointments",
+    "scheduling",
+    "calendar"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/appointments.svg",
+  "install": "install.sh"
+}

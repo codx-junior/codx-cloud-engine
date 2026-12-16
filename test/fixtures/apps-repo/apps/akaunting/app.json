@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "akaunting",
+  "version": "1.0.0",
+  "name": "Akaunting",
+  "category": "Finance",
+  "description": "Akaunting accounting for income, expenses, invoices, bills, banking and reports. Runs with MariaDB and creates the first company and administrator from generated settings.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 30
+  },
+  "website": "https://akaunting.com",
+  "documentation": "https://akaunting.com/docs",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "accounting",
+    "finance",
+    "bookkeeping",
+    "invoices"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/akaunting.svg",
+  "install": "install.sh"
+}

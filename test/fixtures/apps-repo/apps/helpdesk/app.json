@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "helpdesk",
+  "version": "1.0.0",
+  "name": "Helpdesk",
+  "category": "Support",
+  "description": "FreeScout shared inbox and helpdesk with MariaDB, a generated administrator account and automatic first-run setup. Handles customer email as tickets.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://freescout.net",
+  "documentation": "https://github.com/freescout-helpdesk/freescout/wiki",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "support",
+    "helpdesk",
+    "customers",
+    "service"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/helpdesk.svg",
+  "install": "install.sh"
+}

@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "umami",
+  "version": "1.0.0",
+  "name": "Umami",
+  "category": "Analytics",
+  "description": "Umami privacy-first website analytics with real-time visitors, pageviews, sources, events and funnels. Runs with PostgreSQL and a lightweight tracker script.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 1,
+    "memory": 2,
+    "disk": 20
+  },
+  "website": "https://umami.is",
+  "documentation": "https://umami.is/docs",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "analytics",
+    "website",
+    "privacy",
+    "marketing"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/umami.svg",
+  "install": "install.sh"
+}

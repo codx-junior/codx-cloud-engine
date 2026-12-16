@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "chatwoot",
+  "version": "1.0.0",
+  "name": "Chatwoot",
+  "category": "Support",
+  "description": "Chatwoot live chat, shared inbox, website widget and omnichannel customer conversations. Runs with PostgreSQL, Redis, Rails and a Sidekiq worker.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 50
+  },
+  "website": "https://www.chatwoot.com",
+  "documentation": "https://www.chatwoot.com/docs/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "support",
+    "chat",
+    "customers",
+    "inbox"
+  ],
+  "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/chatwoot.svg",
+  "install": "install.sh"
+}

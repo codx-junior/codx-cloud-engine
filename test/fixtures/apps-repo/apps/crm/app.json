@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "crm",
+  "version": "1.0.0",
+  "name": "CRM",
+  "category": "CRM",
+  "description": "EspoCRM for leads, contacts, companies and a sales pipeline. MariaDB-backed with a generated administrator account and background daemon.",
+  "image": "ubuntu-24.04",
+  "port": 80,
+  "defaults": {
+    "cpus": 2,
+    "memory": 4,
+    "disk": 40
+  },
+  "website": "https://www.espocrm.com",
+  "documentation": "https://docs.espocrm.com/",
+  "tags": [
+    "entrepreneur",
+    "business",
+    "crm",
+    "sales",
+    "leads",
+    "customers"
+  ],
+  "logo_url": "https://www.codx-junior.ai/engine-apps/crm.svg",
+  "install": "install.sh"
+}
