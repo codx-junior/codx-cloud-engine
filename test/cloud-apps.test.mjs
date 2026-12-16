@@ -95,6 +95,29 @@ test('the DSH app listens on port 80 at /dsh behind nginx and uses the DSH proce
   assert.match(script, /DSH launch URL\s*\(contains the one-time process token\): \$LAUNCH_URL/)
   assert.match(script, /DSH authenticates with its process token/)
   assert.match(script, /URL: https:\/\/\$CJ_HOSTNAME\/dsh\//)
+  assert.deepEqual(Object.keys(app.env).sort(), [
+    'CODX_JUNIOR_AI_KEY',
+    'CODX_JUNIOR_AI_MODEL',
+    'CODX_JUNIOR_AI_URL',
+  ])
+  assert.equal(app.env.CODX_JUNIOR_AI_KEY.secret, true)
+  assert.equal(app.env.CODX_JUNIOR_AI_URL.required, true)
+  assert.deepEqual(apps.resolveAppEnv(app, {}).missing.sort(), [
+    'CODX_JUNIOR_AI_KEY',
+    'CODX_JUNIOR_AI_MODEL',
+    'CODX_JUNIOR_AI_URL',
+  ])
+  const configured = apps.installScript(app, {
+    hostname: 'harness.vm.example.test',
+    app_env: JSON.stringify({
+      CODX_JUNIOR_AI_URL: 'https://ai.example.test/api/v1',
+      CODX_JUNIOR_AI_KEY: 'wal_test',
+      CODX_JUNIOR_AI_MODEL: 'codx-junior-chat',
+    }),
+  })
+  assert.match(configured, /export CODX_JUNIOR_AI_URL='https:\/\/ai\.example\.test\/api\/v1'/)
+  assert.match(configured, /export CODX_JUNIOR_AI_KEY='wal_test'/)
+  assert.match(configured, /export CODX_JUNIOR_AI_MODEL='codx-junior-chat'/)
   // The nginx package can start with its default site before the app config is
   // written; reload makes the generated site effective without a reboot.
   assert.match(script, /systemctl enable --now nginx/)

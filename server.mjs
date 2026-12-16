@@ -1461,6 +1461,12 @@ function appInput(body, { existing = null, creating = false } = {}) {
   if (Buffer.byteLength(script) > 256 * 1024) {
     throw new ApiError(400, 'invalid_input', 'script is limited to 256 KiB')
   }
+  let env
+  try {
+    env = apps.normaliseEnv(body.env !== undefined ? body.env : existing?.env)
+  } catch (error) {
+    throw new ApiError(400, 'invalid_input', error.message)
+  }
   return {
     id,
     name,
@@ -1473,8 +1479,33 @@ function appInput(body, { existing = null, creating = false } = {}) {
     documentation,
     tags,
     logo_url: logoUrl,
+    env,
     script,
   }
+}
+
+// Values a caller supplies for an app deployment: variable name → string.
+// The declarations come from the app definition; unknown names are ignored by
+// resolveAppEnv, while malformed values are refused here.
+function appEnvInput(value) {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new ApiError(400, 'invalid_input', 'env must be an object of string values')
+  }
+  const out = {}
+  for (const [name, raw] of Object.entries(value)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
+      throw new ApiError(400, 'invalid_input', `env.${name} is not a valid variable name`)
+    }
+    if (typeof raw !== 'string') {
+      throw new ApiError(400, 'invalid_input', `env.${name} must be a string`)
+    }
+    if (raw.length > 4096) {
+      throw new ApiError(400, 'invalid_input', `env.${name} is limited to 4096 characters`)
+    }
+    out[name] = raw
+  }
+  return out
 }
 
 function uniqueAppError(error) {
@@ -1792,6 +1823,18 @@ route('POST', '/v1/servers', async ({ res, body }) => {
   if (db.prepare('select 1 from servers where lower(name) = lower(?) and deleted_at is null').get(name)) {
     throw new ApiError(409, 'uniqueness_error', 'a server with this name already exists')
   }
+  const suppliedEnv = appEnvInput(body.env !== undefined ? body.env : body.app_env)
+  const resolvedEnv = app
+    ? apps.resolveAppEnv(app, suppliedEnv)
+    : { values: {}, missing: [] }
+  if (resolvedEnv.missing.length) {
+    throw new ApiError(
+      400,
+      'invalid_input',
+      `missing required app environment variables: ${resolvedEnv.missing.join(', ')}`
+    )
+  }
+  const appEnv = app ? JSON.stringify(resolvedEnv.values) : null
   const hostname = qualify(name)
   assertTenantHostname(hostname)
   if (db.prepare('select 1 from servers where hostname = ? and deleted_at is null').get(hostname)) {
@@ -1820,8 +1863,8 @@ route('POST', '/v1/servers', async ({ res, body }) => {
           `insert into servers
             (project_id, name, hostname, status, server_type_id, image_id, image_name, location_id, datacenter_id,
              cpus, memory, disk, http_port, ssh_port, root_password, labels, ssh_public, app_id, app_name,
-             app_source, app_definition, created, updated)
-           values (?, ?, ?, 'initializing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             app_source, app_definition, app_env, created, updated)
+           values (?, ?, ?, 'initializing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           PROJECT_ID,
@@ -1844,6 +1887,7 @@ route('POST', '/v1/servers', async ({ res, body }) => {
           app ? app.name : null,
           appSource || null,
           appSource ? apps.appSnapshot(app) : null,
+          appEnv,
           at,
           at
         )

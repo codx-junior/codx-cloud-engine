@@ -47,8 +47,12 @@ An app folder contains `app.json` plus a self-contained `install.sh` and
 optional `migrations/` scripts. The format is documented in the
 [app repository](https://github.com/codx-junior/codx-cloud-engine-apps/blob/main/docs/FORMAT.md):
 `app.json` carries the id, semantic version, metadata, runtime defaults, tags,
-logo, install path and migration declarations. The engine checks every
-manifest, referenced file, bash syntax and image name before inserting it.
+logo, env declarations, install path and migration declarations. The engine
+checks every manifest, referenced file, bash syntax and image name before
+inserting it. An app's `env` block declares the variables a deployment
+receives; the reserved `CODX_JUNIOR_AI_URL`, `CODX_JUNIOR_AI_KEY` and
+`CODX_JUNIOR_AI_MODEL` names are prefilled by the codx-junior portal from the
+customer's wallet and the platform AI gateway when an app is deployed.
 
 Sources can also be managed from **Dashboard › Apps › App repositories** or:
 

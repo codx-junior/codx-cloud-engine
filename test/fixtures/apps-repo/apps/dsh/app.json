@@ -20,5 +20,20 @@
     "web"
   ],
   "logo_url": "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/deepseek.svg",
+  "env": {
+    "CODX_JUNIOR_AI_URL": {
+      "description": "codx-junior AI API base URL (platform gateway).",
+      "required": true
+    },
+    "CODX_JUNIOR_AI_KEY": {
+      "description": "API key for the AI endpoint (the deploying user's wallet id on the platform gateway).",
+      "required": true,
+      "secret": true
+    },
+    "CODX_JUNIOR_AI_MODEL": {
+      "description": "Chat model id used by DSH.",
+      "required": true
+    }
+  },
   "install": "install.sh"
 }

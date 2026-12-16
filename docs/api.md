@@ -27,7 +27,10 @@ The engine implements a single-project subset of the Hetzner Cloud v1 API: serve
 - `GET /v1/public/apps` is the public app catalog (pagination, category/tag/q
   filters, tags and logo URLs, no installer scripts); `/v1/public/apps/:id`
   returns one app.
-- `POST /v1/servers` accepts an optional `app` id and returns an action.
+- `POST /v1/servers` accepts an optional `app` id and returns an action. The
+  body may carry `env`, an object of string values for the variables declared
+  in the app's `env` block; defaults and required values are resolved before
+  the server is created and the values are exported to the installer.
 - `POST /v1/servers` also accepts `app_source` (a remote git repository URL that
   follows the app format) with an optional `app` id to select one app in the
   repository. The definition is snapshotted on the server and never added to the

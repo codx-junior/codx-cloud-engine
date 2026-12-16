@@ -5,6 +5,61 @@ apt-get install -y nodejs
 npm install -g @deepseek-ai/dsh@latest
 id -u dsh >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/dsh --shell /bin/bash dsh
 install -d -o dsh -g dsh /var/lib/dsh /var/lib/dsh/.dsh
+: "${CODX_JUNIOR_AI_URL:?CODX_JUNIOR_AI_URL is required}"
+: "${CODX_JUNIOR_AI_KEY:?CODX_JUNIOR_AI_KEY is required}"
+: "${CODX_JUNIOR_AI_MODEL:?CODX_JUNIOR_AI_MODEL is required}"
+node - <<'NODE'
+const fs = require('node:fs')
+const path = require('node:path')
+const home = '/var/lib/dsh/.dsh'
+const url = String(process.env.CODX_JUNIOR_AI_URL || '')
+const key = String(process.env.CODX_JUNIOR_AI_KEY || '')
+const model = String(process.env.CODX_JUNIOR_AI_MODEL || '')
+const quote = (value) => JSON.stringify(String(value))
+if (!url || !key || !model) {
+  console.error('CODX_JUNIOR_AI_URL, CODX_JUNIOR_AI_KEY and CODX_JUNIOR_AI_MODEL are required')
+  process.exit(1)
+}
+// The wallet id is the gateway credential: keep it in DSH's credentials
+// store, never in the provider configuration or the process environment.
+fs.writeFileSync(
+  path.join(home, '.credentials.yaml'),
+  ['version: 1', 'refs:', `  CODX_JUNIOR_AI_KEY: ${quote(key)}`, ''].join('\n'),
+  { mode: 0o600 }
+)
+// Register the codx-junior gateway as a pi-ai OpenAI-compatible provider and
+// make its model the default for new DSH sessions.
+fs.writeFileSync(
+  path.join(home, 'cordis.patch.yml'),
+  [
+    '- insert:',
+    '    - id: llm-pi-ai-codx-junior',
+    "      name: '@deepseek-ai/dsh-llm-pi-ai/provider'",
+    '      config:',
+    '        provider: codx-junior',
+    '        displayName: codx-junior AI',
+    '        apiKeyEnv: CODX_JUNIOR_AI_KEY',
+    '        api: openai-completions',
+    `        baseURL: ${quote(url)}`,
+    '        compat:',
+    '          maxTokensField: max_tokens',
+    '        models:',
+    `          - id: ${quote(model)}`,
+    '            contextWindow: 65536',
+    '            maxTokens: 8192',
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: codx-junior',
+    `    model: ${quote(model)}`,
+    '',
+  ].join('\n'),
+  { mode: 0o644 }
+)
+NODE
+chown -R dsh:dsh /var/lib/dsh/.dsh
+chmod 700 /var/lib/dsh/.dsh
+chmod 600 /var/lib/dsh/.dsh/.credentials.yaml
+chmod 644 /var/lib/dsh/.dsh/cordis.patch.yml
 cat > /etc/systemd/system/cj-dsh.service <<UNIT
 [Unit]
 Description=DeepSeek Harness web UI
