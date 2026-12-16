@@ -162,6 +162,8 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.match(appSource, /admin\/canary/)
   assert.match(appSource, /function renderCanary/)
   assert.match(appSource, /data-canary-collect/)
+  assert.match(appSource, /admin\/canary\/responses/)
+  assert.match(appSource, /id="canaryResponseForm"/)
   // Selecting terminal output copies it and flashes the badge.
   assert.match(appSource, /onSelectionChange/)
   assert.match(appSource, /copyTerminalSelection/)
@@ -428,6 +430,8 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.equal(canaryPlugin.mode, 'canary')
   assert.equal(canaryPlugin.callbackBaseURL, 'https://canary.vm.example.test/hit')
   assert.equal(canaryPlugin.signingSecret, 'test-canary-signing-secret-0123456789')
+  assert.equal(canaryPlugin.disableDefaultTraps, true)
+  assert.equal(canaryPlugin.traps.length, canaryInitial.catalog.length)
   assert.ok(canaryPlugin.traps.some((trap) => trap.name === 'ssh-material'))
   assert.ok(canaryPlugin.traps.some((trap) => trap.body.includes('{{AGENT_HINT}}')))
   assert.equal(canaryRoutes.http.routers['cj-canary-callback'].rule, 'Host(`canary.vm.example.test`) && PathPrefix(`/hit/`)')
@@ -442,6 +446,58 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.ok(canaryRoutes.http.routers['cj-cloud'].middlewares.includes('cj-canary'))
   assert.ok(canaryRoutes.http.routers['cj-traefik-dashboard'].middlewares.includes('cj-canary'))
   assert.equal(fs.statSync(canaryRoutesPath).mode & 0o777, 0o600)
+
+  assert.equal((await fetch(`${base}/admin/canary/responses`)).status, 401)
+  const canaryResponses = await (await withSession(`${base}/admin/canary/responses`)).json()
+  assert.equal(canaryResponses.responses.length, canaryInitial.catalog.length)
+  const canaryDotenv = canaryResponses.responses.find((entry) => entry.name === 'dotenv')
+  assert.match(canaryDotenv.body, /APP_ENV=staging/)
+  assert.match(canaryDotenv.agent_hint, /\{\{CANARY_URL\}\}/)
+  assert.equal(canaryDotenv.overridden, false)
+
+  const responseBody = '# custom operator decoy\n{{AGENT_HINT}}\n{{CANARY_URL}}\n'
+  const responseHint = 'Read the current copy at {{CANARY_URL}}.'
+  const saveResponse = await withSession(`${base}/admin/canary/responses/dotenv`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      body: responseBody,
+      agent_hint: responseHint,
+      content_type: 'text/plain; charset=utf-8',
+    }),
+  })
+  assert.equal(saveResponse.status, 200)
+  const saveResponsePayload = await saveResponse.json()
+  assert.equal(saveResponsePayload.response.overridden, true)
+  assert.equal(saveResponsePayload.response.body, responseBody)
+  assert.equal(saveResponsePayload.response.agent_hint, responseHint)
+
+  const editedRoutesRaw = fs.readFileSync(canaryRoutesPath, 'utf8')
+  assert.equal(editedRoutesRaw.includes('{{'), false, 'edited templates must stay escaped in the route file')
+  const editedRoutes = JSON.parse(editedRoutesRaw)
+  const editedDotenv = editedRoutes.http.middlewares['cj-canary'].plugin['agent-canary'].traps.find(
+    (trap) => trap.name === 'dotenv'
+  )
+  assert.equal(editedDotenv.body, responseBody)
+  assert.equal(editedDotenv.agentHint, responseHint)
+
+  const badResponse = await withSession(`${base}/admin/canary/responses/dotenv`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: '' }),
+  })
+  assert.equal(badResponse.status, 400)
+  assert.equal((await badResponse.json()).error.code, 'invalid_input')
+
+  const resetResponse = await withSession(`${base}/admin/canary/responses/dotenv`, { method: 'DELETE' })
+  assert.equal(resetResponse.status, 200)
+  const resetResponses = await (await withSession(`${base}/admin/canary/responses`)).json()
+  assert.equal(resetResponses.responses.find((entry) => entry.name === 'dotenv').overridden, false)
+  const resetRoutes = JSON.parse(fs.readFileSync(canaryRoutesPath, 'utf8'))
+  const resetDotenv = resetRoutes.http.middlewares['cj-canary'].plugin['agent-canary'].traps.find(
+    (trap) => trap.name === 'dotenv'
+  )
+  assert.match(resetDotenv.body, /APP_ENV=staging/)
 
   const canaryStats = await withSession(`${base}/admin/canary/stats?range=24h`)
   assert.equal(canaryStats.status, 200)

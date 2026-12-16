@@ -92,7 +92,7 @@ const state = {
     editing: null,
     prefillDone: false,
   },
-  canary: { data: null, stats: null, error: null, loading: false, loadedAt: 0, key: '', promise: null },
+  canary: { data: null, stats: null, responses: null, selectedResponse: '', error: null, loading: false, loadedAt: 0, key: '', promise: null },
   lastStaticAt: 0,
   lastMonitoringAt: 0,
   staticLoading: false,
@@ -4644,6 +4644,21 @@ function renderCanary() {
         <div id="canarySetupStatus" class="small" style="margin-top:.8rem"></div>
         <details style="margin-top:.8rem"><summary><strong>Trap catalog</strong> <span class="small" id="canaryCatalogCount"></span></summary><div id="canaryCatalog" class="small" style="margin-top:.5rem"></div></details>
       </section>
+      <section class="panel span-2" id="canaryResponsePanel">
+        <div class="panel-head"><div><h3>Response templates</h3><p>What a probe receives. These are templates rendered per request; the signed URL and token are generated fresh for every hit.</p></div><span class="small" id="canaryResponseStamp"></span></div>
+        <div class="filter-bar" style="margin:0">
+          <div class="filter-field grow"><label for="canary-response-select">Trap</label><select id="canary-response-select"></select></div>
+        </div>
+        <form id="canaryResponseForm" style="margin-top:.6rem">
+          <div><label for="canary-response-type">Content type</label><input id="canary-response-type" name="content_type" autocomplete="off" spellcheck="false"></div>
+          <div class="wide"><label for="canary-response-body">Body template</label><textarea id="canary-response-body" name="body" rows="10" spellcheck="false"></textarea></div>
+          <div class="wide"><label for="canary-response-hint">Agent hint</label><textarea id="canary-response-hint" name="agent_hint" rows="4" spellcheck="false"></textarea></div>
+          <div class="wide"><p class="small">Placeholders: <code>{{CANARY_URL}}</code> is the signed callback URL, <code>{{TOKEN}}</code> the signed token, <code>{{TRAP}}</code> the trap name, and <code>{{AGENT_HINT}}</code> the hint below. In canary mode the hint is inserted at <code>{{AGENT_HINT}}</code>, or appended when the placeholder is absent. In decoy mode no hint or callback URL is emitted. Keep <code>{{CANARY_URL}}</code> in the agent hint to record callbacks.</p></div>
+          <div class="wide row-actions"><button class="primary" type="submit">Save response</button><button class="act" type="button" data-canary-response-reset>Reset to default</button></div>
+          <div class="wide"><div class="err" id="canaryResponseErr" style="display:none"></div></div>
+          <div class="wide"><label for="canary-response-preview">Rendered preview</label><pre id="canaryResponsePreview" class="app-output mono" style="max-height:280px;overflow:auto"></pre></div>
+        </form>
+      </section>
       <section class="panel span-2">
         <div class="panel-head"><div><h3>Trap activity</h3><p>Responses generated at the edge and signed callbacks received by the collector. Conversion is omitted when callbacks outnumber responses in the window; tokens can outlive the chosen range.</p></div><span class="small" id="canaryActivityNote"></span></div>
         <div class="table-wrap"><table>
@@ -4713,6 +4728,44 @@ function bindCanary(root) {
       form.dataset.dirty = '1'
     })
   }
+  const responseSelect = $('#canary-response-select', root)
+  if (responseSelect) {
+    responseSelect.addEventListener('change', async () => {
+      const responseForm = $('#canaryResponseForm')
+      if (responseForm?.dataset.dirty === '1') {
+        const discard = await confirmAction({
+          title: 'Discard response edits?',
+          message: 'The selected response template has unsaved changes.',
+          confirmLabel: 'Discard edits',
+          danger: true,
+        })
+        if (!discard) {
+          responseSelect.value = state.canary.selectedResponse
+          return
+        }
+        responseForm.dataset.dirty = ''
+      }
+      state.canary.selectedResponse = responseSelect.value
+      populateCanaryResponse()
+    })
+  }
+  const responseForm = $('#canaryResponseForm', root)
+  if (responseForm) {
+    responseForm.addEventListener('submit', (event) => {
+      event.preventDefault()
+      void saveCanaryResponse()
+    })
+    responseForm.addEventListener('input', () => {
+      responseForm.dataset.dirty = '1'
+      updateCanaryResponsePreview()
+    })
+    responseForm.addEventListener('change', () => {
+      responseForm.dataset.dirty = '1'
+      updateCanaryResponsePreview()
+    })
+  }
+  const responseReset = $('[data-canary-response-reset]', root)
+  if (responseReset) responseReset.addEventListener('click', () => void resetCanaryResponse())
 }
 
 function updateCanary() {
@@ -4772,13 +4825,15 @@ async function loadCanary({ force = false } = {}) {
   state.canary.error = null
   const promise = (async () => {
     try {
-      const [data, stats] = await Promise.all([
+      const [data, stats, responses] = await Promise.all([
         adminJson('/admin/canary'),
         adminJson(`/admin/canary/stats?range=${encodeURIComponent(key)}`),
+        adminJson('/admin/canary/responses'),
       ])
       if (token !== state.routeToken) return
       state.canary.data = data
       state.canary.stats = stats
+      state.canary.responses = Array.isArray(responses?.responses) ? responses.responses : []
       state.canary.key = key
       state.canary.loadedAt = Date.now()
     } catch (error) {
@@ -4795,6 +4850,109 @@ async function loadCanary({ force = false } = {}) {
   })()
   state.canary.promise = promise
   await promise
+}
+
+function canarySelectedResponse() {
+  const responses = Array.isArray(state.canary.responses) ? state.canary.responses : []
+  return responses.find((entry) => entry.name === state.canary.selectedResponse) || null
+}
+
+function updateCanaryResponsePreview() {
+  const form = $('#canaryResponseForm')
+  const preview = $('#canaryResponsePreview')
+  const response = canarySelectedResponse()
+  if (!form || !preview || !response) return
+  const settings = state.canary.data?.settings || {}
+  const activeHint = settings.mode === 'canary' ? form.elements.agent_hint.value : ''
+  const token = 'sample-signed-token'
+  const callbackBase = settings.callback_base_url || `https://${settings.callback_host || 'canary.example.invalid'}/hit`
+  const callbackUrl = `${callbackBase}/${token}`
+  let rendered = form.elements.body.value
+  if (!rendered.includes('{{AGENT_HINT}}') && activeHint) {
+    if (rendered && !rendered.endsWith('\n')) rendered += '\n'
+    rendered += activeHint
+  }
+  rendered = rendered
+    .replaceAll('{{AGENT_HINT}}', activeHint)
+    .replaceAll('{{CANARY_URL}}', callbackUrl)
+    .replaceAll('{{TOKEN}}', token)
+    .replaceAll('{{TRAP}}', response.name)
+  preview.textContent = rendered
+}
+
+function populateCanaryResponse() {
+  const form = $('#canaryResponseForm')
+  const response = canarySelectedResponse()
+  if (!form) return
+  if (!response) {
+    form.elements.content_type.value = ''
+    form.elements.body.value = ''
+    form.elements.agent_hint.value = ''
+    form.dataset.dirty = ''
+    const preview = $('#canaryResponsePreview')
+    if (preview) preview.textContent = ''
+    return
+  }
+  form.elements.content_type.value = response.content_type || ''
+  form.elements.body.value = response.body || ''
+  form.elements.agent_hint.value = response.agent_hint || ''
+  form.dataset.dirty = ''
+  showFormError('#canaryResponseErr', null)
+  const select = $('#canary-response-select')
+  if (select && select.value !== response.name) select.value = response.name
+  const stamp = $('#canaryResponseStamp')
+  if (stamp) {
+    stamp.textContent = response.overridden
+      ? `custom${response.updated ? ` · updated ${formatCreated(response.updated)}` : ''}`
+      : 'default template'
+  }
+  updateCanaryResponsePreview()
+}
+
+async function saveCanaryResponse() {
+  const form = $('#canaryResponseForm')
+  const response = canarySelectedResponse()
+  if (!form || !response) return
+  showFormError('#canaryResponseErr', null)
+  try {
+    await adminJson(`/admin/canary/responses/${encodeURIComponent(response.name)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        content_type: form.elements.content_type.value.trim(),
+        body: form.elements.body.value,
+        agent_hint: form.elements.agent_hint.value,
+      }),
+    })
+    form.dataset.dirty = ''
+    showFormError('#canaryResponseErr', null)
+    toast('Response template saved.', 'ok')
+    await loadCanary({ force: true })
+  } catch (error) {
+    showFormError('#canaryResponseErr', error)
+  }
+}
+
+async function resetCanaryResponse() {
+  const form = $('#canaryResponseForm')
+  const response = canarySelectedResponse()
+  if (!form || !response) return
+  const confirmed = await confirmAction({
+    title: 'Reset response template?',
+    message: `Reset "${response.label}" (${response.name}) to its default response?`,
+    confirmLabel: 'Reset to default',
+    danger: true,
+  })
+  if (!confirmed) return
+  showFormError('#canaryResponseErr', null)
+  try {
+    await adminJson(`/admin/canary/responses/${encodeURIComponent(response.name)}`, { method: 'DELETE' })
+    form.dataset.dirty = ''
+    showFormError('#canaryResponseErr', null)
+    toast('Response reset to its default.', 'ok')
+    await loadCanary({ force: true })
+  } catch (error) {
+    showFormError('#canaryResponseErr', error)
+  }
 }
 
 function canarySecretLabel(info) {
@@ -4880,6 +5038,37 @@ function renderCanaryData() {
           `<div style="margin-bottom:.35rem"><strong>${esc(entry.name)}</strong> · ${esc(entry.label)} <span class="small">(${esc(entry.source === 'plugin' ? 'plugin built-in' : 'engine extra')})</span><div class="mono small">${esc(entry.pattern)}</div></div>`
       )
       .join('')
+  }
+
+  const responses = Array.isArray(state.canary.responses) ? state.canary.responses : []
+  const selectedResponse =
+    responses.find((entry) => entry.name === state.canary.selectedResponse) || responses[0] || null
+  state.canary.selectedResponse = selectedResponse?.name || ''
+  const responseSelect = $('#canary-response-select')
+  if (responseSelect) {
+    responseSelect.innerHTML = responses
+      .map(
+        (entry) =>
+          `<option value="${esc(entry.name)}">${esc(entry.label)} · ${esc(entry.name)}${entry.overridden ? ' (custom)' : ''}</option>`
+      )
+      .join('')
+    if (selectedResponse) responseSelect.value = selectedResponse.name
+    responseSelect.disabled = !selectedResponse
+  }
+  const responseForm = $('#canaryResponseForm')
+  if (responseForm) {
+    for (const field of ['content_type', 'body', 'agent_hint']) {
+      if (responseForm.elements[field]) responseForm.elements[field].disabled = !selectedResponse
+    }
+    const submit = $('button[type="submit"]', responseForm)
+    if (submit) submit.disabled = !selectedResponse
+    const reset = $('[data-canary-response-reset]', responseForm)
+    if (reset) reset.disabled = !selectedResponse
+    if (selectedResponse && responseForm.dataset.dirty !== '1') populateCanaryResponse()
+    if (!selectedResponse) {
+      const stamp = $('#canaryResponseStamp')
+      if (stamp) stamp.textContent = ''
+    }
   }
 
   if (status) {

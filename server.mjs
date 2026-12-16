@@ -2680,6 +2680,23 @@ route('POST', '/admin/canary/refresh', async ({ res }) => {
   send(res, 200, await canary.collectNow({ evenIfDisabled: true, context: canaryContext() }))
 })
 
+route('GET', '/admin/canary/responses', ({ res }) => {
+  res.setHeader('Cache-Control', 'no-store')
+  send(res, 200, canary.listResponses())
+})
+
+route('PUT', '/admin/canary/responses/:name', ({ res, params, body }) => {
+  const response = canaryCall(() => canary.updateResponse(params.name, body, 'admin'))
+  syncRoutes()
+  send(res, 200, { response })
+})
+
+route('DELETE', '/admin/canary/responses/:name', ({ res, params }) => {
+  canaryCall(() => canary.resetResponse(params.name))
+  syncRoutes()
+  send(res, 200, { reset: true })
+})
+
 // ---------------------------------------------------------------------------
 // Not implemented in the MVP: answer with the documented error shape.
 // ---------------------------------------------------------------------------

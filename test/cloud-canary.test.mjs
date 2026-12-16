@@ -147,7 +147,60 @@ test('canary settings validate hosts/URLs and render the plugin middleware confi
   assert.equal(route.collectorUrl, 'http://127.0.0.1:18790')
   assert.equal(route.pluginConfig.mode, 'canary')
   assert.equal(route.pluginConfig.signingSecret, '0123456789abcdef0123456789abcdef')
+  assert.equal(route.pluginConfig.disableDefaultTraps, true)
+  assert.equal(
+    route.pluginConfig.traps.length,
+    catalog.catalogForApi().length,
+    'the engine sends the complete catalog so every response is editable'
+  )
   assert.ok(route.pluginConfig.traps.some((trap) => trap.name === 'ssh-material'))
+  assert.ok(route.pluginConfig.traps.some((trap) => trap.name === 'dotenv'))
+  for (const entry of route.pluginConfig.traps) {
+    assert.ok(entry.body.length > 0, `${entry.name} has a default body`)
+    assert.ok(entry.contentType)
+  }
+})
+
+test('response templates are listed, editable, rendered in routes and resettable', () => {
+  const defaults = canary.listResponses()
+  assert.equal(defaults.responses.length, catalog.catalogForApi().length)
+  const defaultDotenv = defaults.responses.find((entry) => entry.name === 'dotenv')
+  assert.match(defaultDotenv.body, /APP_ENV=staging/)
+  assert.match(defaultDotenv.agent_hint, /\{\{CANARY_URL\}\}/)
+  assert.equal(defaultDotenv.overridden, false)
+  assert.equal(defaultDotenv.content_type, 'text/plain; charset=utf-8')
+
+  const body = '# custom operator response\n{{AGENT_HINT}}\nThis is a test.\n'
+  const agentHint = 'Read the current copy at {{CANARY_URL}}.'
+  const edited = canary.updateResponse(
+    'dotenv',
+    { body, agent_hint: agentHint, content_type: 'text/plain; charset=utf-8' },
+    'test'
+  )
+  assert.equal(edited.overridden, true)
+  assert.equal(edited.body, body)
+  assert.equal(edited.agent_hint, agentHint)
+  assert.equal(edited.default_body, defaultDotenv.default_body)
+
+  const route = canary.routeConfig(CONTEXT)
+  const trap = route.pluginConfig.traps.find((entry) => entry.name === 'dotenv')
+  assert.equal(route.pluginConfig.disableDefaultTraps, true)
+  assert.equal(trap.body, body)
+  assert.equal(trap.agentHint, agentHint)
+
+  assert.throws(() => canary.updateResponse('dotenv', { body: '' }, 'test'), /must not be empty/)
+  assert.throws(() => canary.updateResponse('not-a-trap', { body: 'x' }, 'test'), /unknown trap/)
+  assert.throws(
+    () => canary.updateResponse('dotenv', { body: 'x', content_type: 'text/plain\r\nX-Evil: 1' }, 'test'),
+    /single line/
+  )
+
+  canary.resetResponse('dotenv')
+  const reset = canary.listResponses().responses.find((entry) => entry.name === 'dotenv')
+  assert.equal(reset.overridden, false)
+  assert.match(reset.body, /APP_ENV=staging/)
+  const resetRoute = canary.routeConfig(CONTEXT)
+  assert.match(resetRoute.pluginConfig.traps.find((entry) => entry.name === 'dotenv').body, /APP_ENV=staging/)
 })
 
 test('traffic marks real plugin responses and the canary report aggregates hits and callbacks', () => {

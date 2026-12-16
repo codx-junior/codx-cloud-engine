@@ -142,9 +142,20 @@ The console's Canary page is backed by:
 - `GET /admin/canary` — effective settings, secret availability (never the values), collector poll state, generated route names, host coverage and the trap catalog;
 - `GET /admin/canary/stats?range=24h` — trap responses, callbacks, conversion, suspected-AI flag, late callbacks, per-trap and per-host breakdowns, recent hits/callbacks and a time series;
 - `PUT /admin/canary/settings` — update enabled/mode/callback host/collector URL/token TTL and regenerate the routes atomically;
+- `GET /admin/canary/responses` — effective and default body/agent-hint/content-type templates for every trap;
+- `PUT /admin/canary/responses/:name` — override one response template and regenerate the routes atomically;
+- `DELETE /admin/canary/responses/:name` — reset that trap to its default response;
 - `POST /admin/canary/refresh` — poll the collector now.
 
 Trap responses come from `traffic_events` where the plugin short-circuited the request (`origin_status = 0`) and the path matches the shared catalog in `lib/canaryCatalog.mjs`. The plugin's built-in traps are mirrored there, plus safe engine-side traps for `.git` internals, legacy VCS metadata, `.ssh`, `.docker`, server dotfiles, debug/profiler endpoints and system files. CMS login/admin paths and generic `.zip`/`.tar`/archive backups are intentionally not auto-trapped because they can be legitimate on tenant apps; use the Security rules for those. Callbacks are read from the collector's `/admin/events` endpoint with `CJ_CANARY_ADMIN_TOKEN` and stored in `canary_callbacks` (user agent included; retention `CJ_CANARY_RETENTION_DAYS`, default 30).
+
+Bodies and agent hints are templates, not static rendered files. The plugin
+replaces `{{CANARY_URL}}`, `{{TOKEN}}` and `{{TRAP}}` and inserts
+`{{AGENT_HINT}}` per request, so every hit gets its own signed callback URL.
+The built-in templates are mirrored in `lib/canaryBuiltinDefaults.json`; the
+engine sends the complete catalog and disables the plugin's own defaults so
+every trap can be edited without a plugin or Traefik restart. Edits are stored
+in `canary_responses` and are written into the generated middleware on save.
 
 The signing secret is part of the generated Traefik route document, so `cj-cloud.yaml` is written with mode `0600`. Rotating the signing secret invalidates previously issued callback tokens.
 
