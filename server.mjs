@@ -44,6 +44,7 @@ import * as apps from './lib/apps.mjs'
 import * as appDeployments from './lib/appDeployments.mjs'
 import * as monitor from './lib/monitor.mjs'
 import * as traffic from './lib/traffic.mjs'
+import * as canary from './lib/canary.mjs'
 import * as security from './lib/security.mjs'
 import * as savedQueries from './lib/queries.mjs'
 import { memoryCapacityProblem, resizeProblem } from './lib/resize.mjs'
@@ -1107,6 +1108,8 @@ function buildRoutes() {
   // ordinary Traefik file-provider resources, so a rule change is atomic.
   const guards = security.guardRules()
   const rateLimits = security.rateLimitedServers()
+  const canaryRoute = canary.routeConfig({ edgeZone: EDGE_ZONE, bind: BIND })
+  const canaryMiddleware = canaryRoute.active ? canaryRoute.middlewareName : null
   if (guards.length) {
     services['cj-deny'] = {
       loadBalancer: { passHostHeader: true, servers: [{ url: `http://${BIND}:${DENY_PORT}` }] },
@@ -1137,6 +1140,30 @@ function buildRoutes() {
       },
     }
   }
+  if (canaryRoute.active) {
+    middlewares[canaryRoute.middlewareName] = {
+      plugin: { [canaryRoute.pluginName]: canaryRoute.pluginConfig },
+    }
+    middlewares[canaryRoute.rateLimitName] = {
+      rateLimit: {
+        average: 20,
+        burst: 40,
+        period: '1s',
+        sourceCriterion: { ipStrategy: { depth: 1 } },
+      },
+    }
+    services[canaryRoute.collectorServiceName] = {
+      loadBalancer: { servers: [{ url: canaryRoute.collectorUrl }] },
+    }
+    routers[canaryRoute.callbackRouterName] = {
+      rule: `Host(\`${canaryRoute.callbackHost}\`) && PathPrefix(\`/hit/\`)`,
+      entryPoints: ['websecure'],
+      service: canaryRoute.collectorServiceName,
+      middlewares: [canaryRoute.rateLimitName],
+      priority: 5000,
+      tls: { certResolver: TRAEFIK_CERT_RESOLVER },
+    }
+  }
 
   // One hostname owns the API and the admin UI. The old cloud `/dashboard`
   // basic-auth route and `/api` route from the Traefik container labels are
@@ -1148,6 +1175,7 @@ function buildRoutes() {
     tls: { certResolver: TRAEFIK_CERT_RESOLVER },
     priority: 2000,
   }
+  if (canaryMiddleware) routers['cj-cloud'].middlewares = [canaryMiddleware]
   services['cj-cloud'] = {
     loadBalancer: { passHostHeader: true, servers: [{ url: `http://${BIND}:${PORT}` }] },
   }
@@ -1158,7 +1186,7 @@ function buildRoutes() {
     rule: `Host(\`${TRAEFIK_HOST}\`)`,
     entryPoints: ['websecure'],
     service: 'api@internal',
-    middlewares: ['cj-admin-auth'],
+    middlewares: canaryMiddleware ? [canaryMiddleware, 'cj-admin-auth'] : ['cj-admin-auth'],
     tls: { certResolver: TRAEFIK_CERT_RESOLVER },
     priority: 2000,
   }
@@ -1166,13 +1194,14 @@ function buildRoutes() {
   for (const server of servers) {
     const name = `cj-server-${server.id}`
     const rate = rateLimits.has(Number(server.id)) ? [`cj-rate-${server.id}`] : undefined
+    const routerMiddlewares = [...(rate || []), ...(canaryMiddleware ? [canaryMiddleware] : [])]
     routers[name] = {
       rule: `Host(\`${server.hostname}\`)`,
       entryPoints: ['websecure'],
       service: name,
       tls: { certResolver: TRAEFIK_CERT_RESOLVER },
       priority: 100,
-      ...(rate ? { middlewares: rate } : {}),
+      ...(routerMiddlewares.length ? { middlewares: routerMiddlewares } : {}),
     }
     services[name] = {
       loadBalancer: {
@@ -1195,13 +1224,14 @@ function buildRoutes() {
         ? `Host(\`${route.hostname}\`)`
         : `Host(\`${route.hostname}\`) && PathPrefix(\`${route.path_prefix}\`)`
     const rate = rateLimits.has(Number(route.server_id)) ? [`cj-rate-${route.server_id}`] : undefined
+    const routerMiddlewares = [...(rate || []), ...(canaryMiddleware ? [canaryMiddleware] : [])]
     routers[name] = {
       rule,
       entryPoints: ['websecure'],
       service: name,
       tls: { certResolver: TRAEFIK_CERT_RESOLVER },
       priority: Number(route.priority) || 1000,
-      ...(rate ? { middlewares: rate } : {}),
+      ...(routerMiddlewares.length ? { middlewares: routerMiddlewares } : {}),
     }
     services[name] = {
       loadBalancer: {
@@ -1216,7 +1246,12 @@ function buildRoutes() {
 // The file provider accepts JSON as valid YAML; emitting JSON avoids a
 // hand-written YAML emitter and cannot mis-indent a nested service list.
 function toYaml(value) {
-  return `${JSON.stringify(value, null, 2)}\n`
+  // The file provider also renders route files as Go templates. Canary trap
+  // bodies legitimately contain {{AGENT_HINT}} / {{CANARY_URL}} sentinels;
+  // escape the first brace of each pair in the JSON text so the template
+  // parser leaves it alone. JSON decoding restores the literal placeholder.
+  const json = JSON.stringify(value, null, 2).replaceAll('{{', '\\u007b{')
+  return `${json}\n`
 }
 
 let lastRouteHash = ''
@@ -1227,8 +1262,11 @@ function syncRoutes() {
     const hash = createHash('sha256').update(yaml).digest('hex')
     if (hash === lastRouteHash && existsSync(TRAEFIK_ROUTES)) return
     const temp = `${TRAEFIK_ROUTES}.tmp`
-    writeFileSync(temp, yaml, { mode: 0o644 })
-    chmodSync(temp, 0o644)
+    // The generated document can contain the canary signing secret when the
+    // plugin middleware is active. Keep it private to the service/Traefik
+    // (both run as root on this host).
+    writeFileSync(temp, yaml, { mode: 0o600 })
+    chmodSync(temp, 0o600)
     renameSync(temp, TRAEFIK_ROUTES)
     lastRouteHash = hash
     console.log(`[edge] wrote ${TRAEFIK_ROUTES} (${Object.keys(document.http.routers).length} routers)`)
@@ -1261,6 +1299,10 @@ function qualify(name) {
 function assertTenantHostname(hostname) {
   if (hostWithinDomain(hostname, COOKIE_DOMAIN)) {
     throw new ApiError(400, 'invalid_input', 'that hostname is reserved for the admin edge; choose a hostname outside it')
+  }
+  const callbackHost = canary.reservedCallbackHost({ edgeZone: EDGE_ZONE, bind: BIND })
+  if (callbackHost && String(hostname).toLowerCase() === callbackHost) {
+    throw new ApiError(400, 'invalid_input', 'that hostname is reserved for the canary callback; choose another')
   }
 }
 
@@ -2556,6 +2598,89 @@ route('GET', '/admin/security/audit', ({ res, url }) => {
 })
 
 // ---------------------------------------------------------------------------
+// Agent Canary
+//
+// The plugin runs in Traefik and the collector receives callback hits. The
+// controller owns the route wiring, the global setup and the stats view. A
+// canary trap is attached to every server/custom/admin router automatically;
+// enabling it does not require a per-host route overlay.
+// ---------------------------------------------------------------------------
+
+function canaryCall(fn) {
+  try {
+    return fn()
+  } catch (error) {
+    throw new ApiError(400, 'invalid_input', error.message)
+  }
+}
+
+function canaryContext() {
+  return {
+    edgeZone: EDGE_ZONE,
+    bind: BIND,
+    host: HOST,
+    traefikHost: TRAEFIK_HOST,
+    cookieDomain: COOKIE_DOMAIN,
+  }
+}
+
+function canaryCoverage() {
+  const servers = db
+    .prepare('select hostname from servers where deleted_at is null order by id')
+    .all()
+    .map((row) => row.hostname)
+  const routes = db
+    .prepare(
+      `select distinct r.hostname
+         from server_routes r join servers s on s.id = r.server_id
+        where r.enabled = 1 and s.deleted_at is null
+        order by r.hostname`
+    )
+    .all()
+    .map((row) => row.hostname)
+  const adminHosts = [...new Set([HOST, TRAEFIK_HOST])]
+  return {
+    servers,
+    custom_routes: routes,
+    admin_hosts: adminHosts,
+    total: new Set([...servers, ...routes, ...adminHosts]).size,
+  }
+}
+
+function canaryPayload() {
+  return {
+    ...canary.describe(canaryContext()),
+    coverage: canaryCoverage(),
+    traffic: traffic.ingestState(),
+  }
+}
+
+route('GET', '/admin/canary', ({ res }) => {
+  res.setHeader('Cache-Control', 'no-store')
+  send(res, 200, canaryPayload())
+})
+
+route('GET', '/admin/canary/stats', ({ res, url }) => {
+  res.setHeader('Cache-Control', 'no-store')
+  send(res, 200, canary.report({ range: url.searchParams.get('range') || '24h' }))
+})
+
+route('PUT', '/admin/canary/settings', ({ res, body }) => {
+  const payload = canaryCall(() => canary.updateSettings(body, canaryContext()))
+  syncRoutes()
+  if (payload.active) void canary.collectNow({ evenIfDisabled: true, context: canaryContext() })
+  send(res, 200, {
+    ...payload,
+    coverage: canaryCoverage(),
+    traffic: traffic.ingestState(),
+  })
+})
+
+route('POST', '/admin/canary/refresh', async ({ res }) => {
+  send(res, 200, await canary.collectNow({ evenIfDisabled: true, context: canaryContext() }))
+})
+
+// ---------------------------------------------------------------------------
 // Not implemented in the MVP: answer with the documented error shape.
 // ---------------------------------------------------------------------------
 
@@ -3845,6 +3970,7 @@ try {
 // (or CJ_TRAEFIK_ACCESS_LOG); the first run backfills the retention window in
 // background chunks so opening the tab does not wait for a week of history.
 traffic.startCollector()
+canary.startCollector()
 
 server.listen(PORT, BIND, () => {
   console.log(`[api] listening on http://${BIND}:${PORT} (edge) and http://127.0.0.1:${LOCAL_PORT} (local)`)

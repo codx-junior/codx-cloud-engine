@@ -68,6 +68,12 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
       CJ_CLOUD_TOKEN: 'cj_test_token',
       CJ_NETDATA_URL: 'http://127.0.0.1:1',
       CJ_TRAFFIC_COLLECT: '0',
+      CJ_CANARY_COLLECT: '0',
+      CJ_CANARY_ENABLED: '0',
+      CJ_CANARY_CALLBACK_HOST: '',
+      CJ_CANARY_COLLECTOR_URL: '',
+      CJ_CANARY_SIGNING_SECRET_FILE: path.join(dataDir, 'canary-signing.secret'),
+      CJ_CANARY_ADMIN_TOKEN_FILE: path.join(dataDir, 'canary-admin.token'),
       CJ_GEOIP_DB: path.join(dataDir, 'missing-geoip.mmdb'),
       CJ_NETDATA_TIMEOUT_MS: '200',
     },
@@ -113,7 +119,7 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
 
   const withSession = (url, options = {}) => fetch(url, { ...options, headers: { Cookie: cookie, ...(options.headers || {}) } })
 
-  for (const section of ['/dashboard', '/dashboard/servers', '/dashboard/apps', '/dashboard/server-types', '/dashboard/templates', '/dashboard/volumes', '/dashboard/shares', '/dashboard/analytics', '/dashboard/security', '/dashboard/docs', '/dashboard/actions', '/dashboard/api-keys', '/dashboard/traefik', '/dashboard/nope']) {
+  for (const section of ['/dashboard', '/dashboard/servers', '/dashboard/apps', '/dashboard/server-types', '/dashboard/templates', '/dashboard/volumes', '/dashboard/shares', '/dashboard/analytics', '/dashboard/security', '/dashboard/canary', '/dashboard/docs', '/dashboard/actions', '/dashboard/api-keys', '/dashboard/traefik', '/dashboard/nope']) {
     const response = await withSession(`${base}${section}`)
     assert.equal(response.status, 200, section)
     const body = await response.text()
@@ -127,6 +133,7 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.match(shell, /data-nav="apps"/)
   assert.match(shell, /data-nav="analytics"/)
   assert.match(shell, /data-nav="security"/)
+  assert.match(shell, /data-nav="canary"/)
   // The SSH console advertises its copy-on-select feedback in the header.
   assert.match(shell, /id="terminalCopied"[^>]*role="status"/)
 
@@ -152,6 +159,9 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.match(appSource, /admin\/analytics\/traffic/)
   assert.match(appSource, /world-map\.js/)
   assert.match(appSource, /admin\/security\/rules/)
+  assert.match(appSource, /admin\/canary/)
+  assert.match(appSource, /function renderCanary/)
+  assert.match(appSource, /data-canary-collect/)
   // Selecting terminal output copies it and flashes the badge.
   assert.match(appSource, /onSelectionChange/)
   assert.match(appSource, /copyTerminalSelection/)
@@ -379,6 +389,82 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.ok(routes.http.services['cj-deny'])
   assert.equal(routes.http.routers[`cj-server-900`].middlewares[0], 'cj-rate-900')
   assert.equal(routes.http.middlewares[`cj-guard-status-${customRuleId}`].headers.customRequestHeaders['X-Cj-Deny-Status'], '404')
+
+  // Canary setup is global. Enabling it must wire the plugin middleware into
+  // every generated router and add the callback router/service, with no
+  // hand-written per-host overlay.
+  const canarySigningFile = path.join(dataDir, 'canary-signing.secret')
+  const canaryAdminFile = path.join(dataDir, 'canary-admin.token')
+  fs.writeFileSync(canarySigningFile, 'test-canary-signing-secret-0123456789')
+  fs.writeFileSync(canaryAdminFile, 'test-canary-admin-token-0123456789')
+  assert.equal((await fetch(`${base}/admin/canary`)).status, 401)
+  const canaryInitial = await (await withSession(`${base}/admin/canary`)).json()
+  assert.equal(canaryInitial.active, false)
+  assert.equal(canaryInitial.settings.mode, 'canary')
+  assert.equal(canaryInitial.settings.callback_host, 'canary.vm.example.test')
+  assert.equal(canaryInitial.settings.collector_url, 'http://127.0.0.1:18790')
+  assert.equal(canaryInitial.secrets.signing.configured, true)
+  assert.equal(canaryInitial.secrets.admin_token.configured, true)
+  assert.ok(canaryInitial.coverage.servers.includes('security-test.vm.example'))
+  assert.ok(canaryInitial.coverage.admin_hosts.includes('cloud.example.test'))
+  assert.ok(canaryInitial.catalog.some((trap) => trap.name === 'dotenv' && trap.source === 'plugin'))
+  assert.ok(canaryInitial.catalog.some((trap) => trap.name === 'ssh-material' && trap.source === 'engine'))
+
+  const canaryEnable = await withSession(`${base}/admin/canary/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true, mode: 'canary' }),
+  })
+  assert.equal(canaryEnable.status, 200)
+  const canaryEnabled = await canaryEnable.json()
+  assert.equal(canaryEnabled.active, true)
+  assert.equal(canaryEnabled.settings.enabled, true)
+
+  const canaryRoutesPath = path.join(dataDir, 'cj-cloud.yaml')
+  const canaryRoutesRaw = fs.readFileSync(canaryRoutesPath, 'utf8')
+  assert.equal(canaryRoutesRaw.includes('{{'), false, 'route file must not contain Go-template sentinels')
+  const canaryRoutes = JSON.parse(canaryRoutesRaw)
+  const canaryPlugin = canaryRoutes.http.middlewares['cj-canary'].plugin['agent-canary']
+  assert.equal(canaryPlugin.mode, 'canary')
+  assert.equal(canaryPlugin.callbackBaseURL, 'https://canary.vm.example.test/hit')
+  assert.equal(canaryPlugin.signingSecret, 'test-canary-signing-secret-0123456789')
+  assert.ok(canaryPlugin.traps.some((trap) => trap.name === 'ssh-material'))
+  assert.ok(canaryPlugin.traps.some((trap) => trap.body.includes('{{AGENT_HINT}}')))
+  assert.equal(canaryRoutes.http.routers['cj-canary-callback'].rule, 'Host(`canary.vm.example.test`) && PathPrefix(`/hit/`)')
+  assert.equal(canaryRoutes.http.routers['cj-canary-callback'].priority, 5000)
+  assert.equal(canaryRoutes.http.routers['cj-canary-callback'].middlewares.includes('cj-canary'), false)
+  assert.ok(canaryRoutes.http.middlewares['cj-canary-rate-limit'].rateLimit)
+  assert.equal(
+    canaryRoutes.http.services['cj-canary-collector'].loadBalancer.servers[0].url,
+    'http://127.0.0.1:18790'
+  )
+  assert.ok(canaryRoutes.http.routers['cj-server-900'].middlewares.includes('cj-canary'))
+  assert.ok(canaryRoutes.http.routers['cj-cloud'].middlewares.includes('cj-canary'))
+  assert.ok(canaryRoutes.http.routers['cj-traefik-dashboard'].middlewares.includes('cj-canary'))
+  assert.equal(fs.statSync(canaryRoutesPath).mode & 0o777, 0o600)
+
+  const canaryStats = await withSession(`${base}/admin/canary/stats?range=24h`)
+  assert.equal(canaryStats.status, 200)
+  const canaryStatsPayload = await canaryStats.json()
+  assert.equal(canaryStatsPayload.totals.trap_hits, 0)
+  assert.equal(canaryStatsPayload.series.length, 24)
+  assert.ok(Array.isArray(canaryStatsPayload.traps))
+  assert.equal((await fetch(`${base}/admin/canary/stats`)).status, 401)
+
+  const reservedRoute = await withSession(`${base}/admin/routes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ server: 900, hostname: 'canary.vm.example.test', path_prefix: '/', target_port: 80 }),
+  })
+  assert.equal(reservedRoute.status, 400)
+  assert.match((await reservedRoute.json()).error.message, /canary callback/)
+  const invalidCanary = await withSession(`${base}/admin/canary/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ collector_url: 'ftp://invalid.example' }),
+  })
+  assert.equal(invalidCanary.status, 400)
+  assert.equal((await invalidCanary.json()).error.code, 'invalid_input')
 
   // The deny service always answers, and the per-rule header only chooses 403
   // vs 404; it never lets the request through.

@@ -92,6 +92,8 @@ Use [`.env.example`](https://github.com/codx-junior/codx-cloud-engine/blob/main/
 - `CJ_CLOUD_TOKEN` — optional fixed project token. If empty a token is generated at `var/token`.
 - `CJ_TRAFFIC_STORE_IP` — raw client-IP retention, default on.
 - `CJ_TRAFFIC_SALT`, `CJ_TRAFFIC_ACCESS_LOG`, `CJ_TRAFFIC_CONTAINER` — analytics collection.
+- `CJ_CANARY_ENABLED`, `CJ_CANARY_MODE`, `CJ_CANARY_CALLBACK_HOST`, `CJ_CANARY_COLLECTOR_URL` — optional edge canary setup; also editable from **Dashboard › Canary**.
+- `CJ_CANARY_SIGNING_SECRET(_FILE)`, `CJ_CANARY_ADMIN_TOKEN(_FILE)` — shared with the canary collector. Defaults read `/var/lib/agent-canary/signing.secret` and `/var/lib/agent-canary/admin.token`.
 - `CJ_APP_REPOS` — additional comma-separated local folders or git sources for app definitions. The official `codx-cloud-engine-apps` repository is always present and protected; empty or `off` adds no custom sources.
 - `CJ_APP_OFFICIAL_REPO` — override the official source location for mirrors or test fixtures; the source remains protected.
 - `CJ_APP_REPO_TIMEOUT_MS` — timeout for a remote app repository git operation, default 120000.
@@ -130,6 +132,23 @@ npm run geoip:update
 ```
 
 The downloaded binary is not committed.
+
+## Agent Canary
+
+The optional canary integration requires two host-level pieces: the local Traefik plugin (`agent-canary`) declared in Traefik's static configuration and the callback collector running on its private address. The engine then owns the dynamic wiring. Enabling **Dashboard › Canary** (or `CJ_CANARY_ENABLED=1`) makes `buildRoutes()` attach the `cj-canary` middleware to every server, custom-route and admin router, generate the callback router/service and write the plugin config. No per-host route overlay is required; new servers and routes are covered automatically.
+
+The console's Canary page is backed by:
+
+- `GET /admin/canary` — effective settings, secret availability (never the values), collector poll state, generated route names, host coverage and the trap catalog;
+- `GET /admin/canary/stats?range=24h` — trap responses, callbacks, conversion, suspected-AI flag, late callbacks, per-trap and per-host breakdowns, recent hits/callbacks and a time series;
+- `PUT /admin/canary/settings` — update enabled/mode/callback host/collector URL/token TTL and regenerate the routes atomically;
+- `POST /admin/canary/refresh` — poll the collector now.
+
+Trap responses come from `traffic_events` where the plugin short-circuited the request (`origin_status = 0`) and the path matches the shared catalog in `lib/canaryCatalog.mjs`. The plugin's built-in traps are mirrored there, plus safe engine-side traps for `.git` internals, legacy VCS metadata, `.ssh`, `.docker`, server dotfiles, debug/profiler endpoints and system files. CMS login/admin paths and generic `.zip`/`.tar`/archive backups are intentionally not auto-trapped because they can be legitimate on tenant apps; use the Security rules for those. Callbacks are read from the collector's `/admin/events` endpoint with `CJ_CANARY_ADMIN_TOKEN` and stored in `canary_callbacks` (user agent included; retention `CJ_CANARY_RETENTION_DAYS`, default 30).
+
+The signing secret is part of the generated Traefik route document, so `cj-cloud.yaml` is written with mode `0600`. Rotating the signing secret invalidates previously issued callback tokens.
+
+Hosts routed by other Traefik file-provider documents (for example a separate marketing-site edge) are outside this integration; attach the middleware there or move those routes under the engine if they should be covered automatically.
 
 ## Host shares
 

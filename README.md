@@ -28,6 +28,7 @@ This repository contains the engine only. It does not include a tenant-facing po
 - Deploys apps from versioned app repositories (WordPress, codx-junior, DeepSeek Harness, ...) with cloud-init installers, and keeps each app's usage output and installer log in SQLite.
 - Gives each server a hostname on one shared edge IP; Traefik terminates TLS and routes by `Host()`.
 - Exposes an operator console at `/dashboard` with monitoring, volumes, server types, shares, routes, analytics, security rules, API keys and an in-browser SSH terminal.
+- Includes an optional Agent Canary edge honeypot: the plugin middleware is attached automatically to every generated server, custom route and admin host, with callback stats and setup in the console.
 - Keeps state in SQLite under `var/cloud.db`.
 - Stores the generated edge routes in the Traefik file-provider file configured by `CJ_CLOUD_TRAEFIK_ROUTES`.
 
@@ -110,6 +111,7 @@ The operator console is at `/dashboard` and is protected by `CJ_ADMIN_PASSWORD`.
 - server, volume, server-type, app deployment and host-share management (the Apps page lists repository presets, sync sources and retained installer logs);
 - edge route and Traefik configuration views;
 - traffic analytics (click-built AND query filters, country/IP/source drilldowns, saved queries) and per-server security rules;
+- canary setup and stats: trap responses, signed callbacks, conversion, suspected-AI signal, per-trap and per-host breakdowns;
 - a platform guide at `/dashboard/docs` covering every console section, with the Analytics query syntax and examples;
 - an in-browser SSH terminal (WebSocket, xterm.js, ssh2).
 
@@ -132,6 +134,14 @@ Runtime data lives in `var/`: the SQLite database, base images, overlays, volume
 
 `GET /v1/apps` returns the active app catalog. Apps are synchronised from repositories that follow the [codx-cloud-engine-apps](https://github.com/codx-junior/codx-cloud-engine-apps) format (`CJ_APP_REPOS` or **Dashboard › Apps › App repositories**) and the resulting rows are editable through the Apps page and `/admin/apps`. `GET /v1/public/apps` is the public, paginated view with tags and logo URLs for tenant-facing sites. Select one with `"app": "<id>"` in `POST /v1/servers` or from the **Create virtual server** form in the console. The DSH app installs DeepSeek Harness at `/dsh` behind nginx on port 80; DSH authenticates with its own process token and the usage output contains the tokenized launch URL. Installer output is collected over qemu-guest-agent and stored in `server_app_deployments`; the server page and `/admin/app-deployments` keep it reviewable. See [docs/apps.md](docs/apps.md) and [docs/operations.md](docs/operations.md).
 
+## Agent Canary
+
+The optional Agent Canary integration uses the `codx-junior-traefik-ai-bot-honeypot` local Traefik plugin. Once enabled, the controller attaches its middleware to every generated server, custom-route and admin router and generates the callback router and collector service itself. The host still needs the local plugin declaration and a running collector; the `deploy/agent-canary` kit documents that one-time setup. Signing material is read from `CJ_CANARY_SIGNING_SECRET(_FILE)` and `CJ_CANARY_ADMIN_TOKEN(_FILE)` (default files under `/var/lib/agent-canary`).
+
+Enable and inspect it at **Dashboard › Canary** (`/dashboard/canary`). The view shows generated trap responses and signed callbacks, conversion, per-trap/per-host breakdowns, recent hits and the setup status. Trap hits are counted from the Traefik access log with `origin_status = 0`; callbacks are polled from the collector's private admin endpoint and retained in SQLite. Callback user agents are stored for the canary retention window. A callback is instruction-following evidence, not a confirmed bot or AI identity.
+
+Hosts routed by files outside the engine's generated Traefik document (for example a separate marketing-site edge) are not modified by this integration.
+
 ## Health and tests
 
 ```bash
@@ -151,6 +161,7 @@ See [SECURITY.md](SECURITY.md) for the reporting process and the current trust m
 - The host is trusted; a host compromise compromises every guest. Host and QEMU patching are the operator's responsibility.
 - There is no built-in HA, backup or disaster recovery. Back up `var/` and the SQLite database separately.
 - Traffic analytics stores raw client IPs for the retention window by default (`CJ_TRAFFIC_STORE_IP=0` disables that).
+- Canary callback events store the callback user agent (and forwarded address) for the canary retention window. The auto-attached catalog deliberately excludes CMS login/admin paths and generic archive extensions so it does not break legitimate WordPress sites or asset downloads; those remain visible to the Security rules.
 - The platform management key and root-password reset paths give an administrator root-level access to guests.
 
 ## License and marks

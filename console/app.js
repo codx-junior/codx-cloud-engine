@@ -92,6 +92,7 @@ const state = {
     editing: null,
     prefillDone: false,
   },
+  canary: { data: null, stats: null, error: null, loading: false, loadedAt: 0, key: '', promise: null },
   lastStaticAt: 0,
   lastMonitoringAt: 0,
   staticLoading: false,
@@ -364,7 +365,7 @@ function parseRoute() {
   if (section === 'monitoring') section = 'overview'
   if (section === 'keys') section = 'api-keys'
   if (section === 'templates') section = 'server-types'
-  if (!['overview', 'servers', 'server-types', 'volumes', 'shares', 'routes', 'analytics', 'security', 'actions', 'api-keys', 'traefik', 'docs', 'apps'].includes(section)) section = 'overview'
+  if (!['overview', 'servers', 'server-types', 'volumes', 'shares', 'routes', 'analytics', 'security', 'canary', 'actions', 'api-keys', 'traefik', 'docs', 'apps'].includes(section)) section = 'overview'
   return { section, id: parts[2] || null }
 }
 
@@ -386,7 +387,7 @@ function updateNav() {
     if (isActive) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
-  const label = { overview: 'Overview', servers: 'Servers', apps: 'Apps', 'server-types': 'Server types', volumes: 'Volumes', shares: 'Shares', routes: 'Routes', analytics: 'Analytics', security: 'Security', actions: 'Actions', 'api-keys': 'API keys', traefik: 'Traefik', docs: 'Docs' }[active] || 'Overview'
+  const label = { overview: 'Overview', servers: 'Servers', apps: 'Apps', 'server-types': 'Server types', volumes: 'Volumes', shares: 'Shares', routes: 'Routes', analytics: 'Analytics', security: 'Security', canary: 'Canary', actions: 'Actions', 'api-keys': 'API keys', traefik: 'Traefik', docs: 'Docs' }[active] || 'Overview'
   document.title = `${label} · ${PRODUCT_NAME}`
 }
 
@@ -447,6 +448,9 @@ function renderShell() {
       break
     case 'security':
       renderSecurity()
+      break
+    case 'canary':
+      renderCanary()
       break
     case 'actions':
       renderActions()
@@ -603,6 +607,9 @@ function updateCurrentView() {
       break
     case 'security':
       updateSecurity()
+      break
+    case 'canary':
+      updateCanary()
       break
     case 'actions':
       updateActions()
@@ -4596,6 +4603,462 @@ async function saveSecurityRate() {
 }
 
 // ---------------------------------------------------------------------------
+// Canary — edge honeypot traps and callback evidence
+// ---------------------------------------------------------------------------
+
+function canaryRange() {
+  return state.filters.trafficRange || '24h'
+}
+
+function renderCanary() {
+  const view = $('#view')
+  view.innerHTML = `<div class="view-head">
+      <div>
+        <p class="kicker">Canary</p>
+        <h2>Honeypot traps at the edge</h2>
+        <p class="lede">Every server, custom route and admin host automatically gets the canary middleware. Dangerous probes get inert decoys; a signed callback records a reader that followed the instruction. No per-host route overlay is required.</p>
+      </div>
+      <div class="view-actions">${trafficRangeGroup()}<button class="act" type="button" data-canary-collect>poll collector</button><button class="act" type="button" data-canary-refresh>refresh</button></div>
+    </div>
+    <div id="canaryStatus"></div>
+    <section class="kpi-grid" id="canaryKpis"></section>
+    <div class="chart-grid">
+      <section class="panel chart-panel">
+        <div class="panel-head"><div><h3>Trap responses and callbacks</h3><p>Per bucket · ${esc(canaryRange())} window</p></div><span class="small" id="canaryChartNote"></span></div>
+        <div class="chart-slot" id="chart-canary"></div>
+      </section>
+    </div>
+    <div class="security-grid">
+      <section class="panel span-2" id="canarySetup">
+        <div class="panel-head"><div><h3>Setup</h3><p>Global settings for the generated middleware and callback route. Signing files stay on disk; secrets are never shown here.</p></div><span class="small" id="canarySetupStamp"></span></div>
+        <p class="small">Host prerequisites: Traefik must declare the local <code>agent-canary</code> plugin and the callback collector must be running. Saving here rewrites the middleware and callback route for every engine-managed host.</p>
+        <form id="canarySettingsForm">
+          <div><label style="display:flex;align-items:center;gap:.4rem;color:var(--text);font-size:13px"><input type="checkbox" name="enabled" style="width:auto"> enabled</label></div>
+          <div><label for="canary-mode">Mode</label><select id="canary-mode" name="mode"><option value="canary">canary</option><option value="decoy">decoy</option></select></div>
+          <div><label for="canary-callback-host">Callback host</label><input id="canary-callback-host" name="callback_host" placeholder="canary.${esc(EDGE_ZONE || 'example.test')}" autocomplete="off" spellcheck="false"></div>
+          <div><label for="canary-collector-url">Collector URL</label><input id="canary-collector-url" name="collector_url" placeholder="http://10.201.0.1:18790" autocomplete="off" spellcheck="false"></div>
+          <div><label for="canary-ttl">Token TTL (seconds)</label><input id="canary-ttl" name="token_ttl_seconds" type="number" min="60" max="604800" step="1"></div>
+          <div class="wide row-actions"><button class="primary" type="submit">Save setup</button><span class="small">Saving rewrites the generated Traefik routes immediately.</span></div>
+        </form>
+        <div class="err" id="canarySettingsErr" style="display:none"></div>
+        <div id="canarySetupStatus" class="small" style="margin-top:.8rem"></div>
+        <details style="margin-top:.8rem"><summary><strong>Trap catalog</strong> <span class="small" id="canaryCatalogCount"></span></summary><div id="canaryCatalog" class="small" style="margin-top:.5rem"></div></details>
+      </section>
+      <section class="panel span-2">
+        <div class="panel-head"><div><h3>Trap activity</h3><p>Responses generated at the edge and signed callbacks received by the collector. Conversion is omitted when callbacks outnumber responses in the window; tokens can outlive the chosen range.</p></div><span class="small" id="canaryActivityNote"></span></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Trap</th><th class="num">Responses</th><th class="num">Callbacks</th><th class="num">Conversion</th><th class="num">Suspected AI</th><th class="num">Late</th><th>Last response</th><th>Last callback</th></tr></thead>
+          <tbody id="canaryTrapRows"></tbody>
+        </table></div>
+        <div class="empty" id="canaryTrapEmpty" style="display:none">No canary trap activity in this range yet.</div>
+      </section>
+      <section class="panel span-2">
+        <div class="panel-head"><div><h3>Coverage and activity</h3><p>Hosts currently receiving the middleware and trap responses attributed to them.</p></div><span class="small" id="canaryCoverageNote"></span></div>
+        <div id="canaryCoverage" class="small"></div>
+        <div class="table-wrap" style="margin-top:.6rem"><table>
+          <thead><tr><th>Host</th><th>Server</th><th class="num">Responses</th><th>Last response</th></tr></thead>
+          <tbody id="canaryHostRows"></tbody>
+        </table></div>
+        <div class="empty" id="canaryHostEmpty" style="display:none">No trap response attributed to a host yet.</div>
+      </section>
+      <section class="panel span-2">
+        <div class="panel-head"><div><h3>Recent trap responses</h3><p>The edge answered these with decoys. Origin status is 0 because the origin was not called.</p></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>When</th><th>Host</th><th>Path</th><th>Trap</th><th>Source</th><th>Bot UA</th></tr></thead>
+          <tbody id="canaryHitRows"></tbody>
+        </table></div>
+        <div class="empty" id="canaryHitEmpty" style="display:none">No trap response in this range yet.</div>
+      </section>
+      <section class="panel span-2">
+        <div class="panel-head"><div><h3>Recent callbacks</h3><p>These readers followed the signed instruction URL. A callback is not proof of a bot or an AI model.</p></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>When</th><th>Trap</th><th>Request</th><th>Initial signal</th><th>Callback user agent</th><th>Source</th></tr></thead>
+          <tbody id="canaryCallbackRows"></tbody>
+        </table></div>
+        <div class="empty" id="canaryCallbackEmpty" style="display:none">No callback in this range yet.</div>
+      </section>
+    </div>`
+  bindCanary(view)
+  if (state.canary.data) renderCanaryData()
+  else renderCanaryLoading()
+  void loadCanary({ force: true })
+}
+
+function bindCanary(root) {
+  for (const button of $$('[data-traffic-range]', root)) {
+    button.addEventListener('click', () => {
+      if (state.filters.trafficRange === button.dataset.trafficRange) return
+      state.filters.trafficRange = button.dataset.trafficRange
+      writeFilters()
+      for (const other of $$('[data-traffic-range]', root)) {
+        other.classList.toggle('active', other === button)
+      }
+      void loadCanary({ force: true })
+    })
+  }
+  const refresh = $('[data-canary-refresh]', root)
+  if (refresh) refresh.addEventListener('click', () => void loadCanary({ force: true }))
+  const collect = $('[data-canary-collect]', root)
+  if (collect) collect.addEventListener('click', () => void refreshCanaryCollector())
+  const form = $('#canarySettingsForm', root)
+  if (form) {
+    form.addEventListener('submit', (event) => {
+      event.preventDefault()
+      void saveCanarySettings()
+    })
+    form.addEventListener('input', () => {
+      form.dataset.dirty = '1'
+    })
+    form.addEventListener('change', () => {
+      form.dataset.dirty = '1'
+    })
+  }
+}
+
+function updateCanary() {
+  const key = canaryRange()
+  if (!state.canary.data || state.canary.key !== key) {
+    void loadCanary()
+    return
+  }
+  if (state.canary.loading) return
+  renderCanaryData()
+}
+
+function renderCanaryLoading() {
+  const status = $('#canaryStatus')
+  if (status) status.innerHTML = '<div class="notice">Loading canary setup and stats…</div>'
+  const kpis = $('#canaryKpis')
+  if (kpis) {
+    kpis.innerHTML = ['Trap responses', 'Callbacks', 'Conversion', 'Suspected AI flag', 'Late callbacks', 'Hosts hit']
+      .map((label) => kpi(label, '—', 'loading…'))
+      .join('')
+  }
+  renderTimeChart($('#chart-canary'), {
+    series: [],
+    start: Date.now() - 24 * 3600 * 1000,
+    end: Date.now(),
+    empty: 'Loading…',
+  })
+  for (const id of ['canaryTrapRows', 'canaryHostRows', 'canaryHitRows', 'canaryCallbackRows']) {
+    const body = $(`#${id}`)
+    if (body) body.innerHTML = '<tr><td colspan="8" class="small">Loading…</td></tr>'
+  }
+}
+
+async function loadCanary({ force = false } = {}) {
+  if (state.route.section !== 'canary') return
+  const key = canaryRange()
+  if (
+    !force &&
+    state.canary.data &&
+    state.canary.key === key &&
+    Date.now() - state.canary.loadedAt < 20000
+  ) {
+    renderCanaryData()
+    return
+  }
+  if (state.canary.loading) {
+    try {
+      await state.canary.promise
+    } catch {}
+    if (state.canary.key !== key) return loadCanary({ force: true })
+    renderCanaryData()
+    return
+  }
+
+  const token = state.routeToken
+  state.canary.loading = true
+  state.canary.error = null
+  const promise = (async () => {
+    try {
+      const [data, stats] = await Promise.all([
+        adminJson('/admin/canary'),
+        adminJson(`/admin/canary/stats?range=${encodeURIComponent(key)}`),
+      ])
+      if (token !== state.routeToken) return
+      state.canary.data = data
+      state.canary.stats = stats
+      state.canary.key = key
+      state.canary.loadedAt = Date.now()
+    } catch (error) {
+      if (token !== state.routeToken) return
+      state.canary.error = error
+    } finally {
+      if (token === state.routeToken) {
+        state.canary.loading = false
+        renderCanaryData()
+      } else {
+        state.canary.loading = false
+      }
+    }
+  })()
+  state.canary.promise = promise
+  await promise
+}
+
+function canarySecretLabel(info) {
+  if (!info || !info.configured) return 'missing'
+  return `${info.source || 'configured'}${info.path ? ` · ${info.path}` : ''}`
+}
+
+function canarySetupStatusHtml(data) {
+  const collector = data.collector || {}
+  const traffic = data.traffic || {}
+  const coverage = data.coverage || {}
+  const secrets = data.secrets || {}
+  const collectorState = !collector.enabled
+    ? 'disabled by CJ_CANARY_COLLECT=0'
+    : collector.last_error
+      ? `error: ${collector.last_error}`
+      : collector.last_success_at
+        ? `last success ${formatCreated(collector.last_success_at)}`
+        : 'not polled yet'
+  const trafficState = `${traffic.enabled ? 'collecting' : 'disabled'} · ${formatNumber(traffic.stored || 0)} event(s) stored`
+  const rows = [
+    ['Signing secret', canarySecretLabel(secrets.signing)],
+    ['Collector admin token', canarySecretLabel(secrets.admin_token)],
+    ['Collector poll', collectorState],
+    ['Access-log analytics', trafficState],
+    ['Middleware', `${data.routes?.middleware || 'cj-canary'} · ${data.active ? 'generated' : 'not generated'}`],
+    ['Automatic coverage', `${coverage.total || 0} host(s)`],
+  ]
+  return `<div class="kv">${rows
+    .map(([key, value]) => `<span class="k">${esc(key)}</span><span class="v">${esc(value)}</span>`)
+    .join('')}</div>`
+}
+
+function renderCanaryData() {
+  const data = state.canary.data
+  const stats = state.canary.stats
+  const status = $('#canaryStatus')
+  if (!data) {
+    if (status) {
+      status.innerHTML = state.canary.error
+        ? `<div class="notice bad"><strong>Could not load canary setup.</strong><div class="detail">${esc(state.canary.error.message)}</div></div>`
+        : ''
+    }
+    return
+  }
+
+  const form = $('#canarySettingsForm')
+  if (form && form.dataset.dirty !== '1') {
+    form.elements.enabled.checked = Boolean(data.settings?.enabled)
+    form.elements.mode.value = data.settings?.mode || 'canary'
+    form.elements.callback_host.value = data.settings?.callback_host || ''
+    form.elements.collector_url.value = data.settings?.collector_url || ''
+    form.elements.token_ttl_seconds.value = data.settings?.token_ttl_seconds || ''
+  }
+  const stamp = $('#canarySetupStamp')
+  if (stamp) {
+    stamp.textContent = data.settings?.updated
+      ? `updated ${formatCreated(data.settings.updated)}`
+      : 'using defaults / environment'
+  }
+  const setupStatus = $('#canarySetupStatus')
+  if (setupStatus) setupStatus.innerHTML = canarySetupStatusHtml(data)
+  const coverage = $('#canaryCoverage')
+  if (coverage) {
+    const groups = [
+      ['Servers', data.coverage?.servers || []],
+      ['Custom routes', data.coverage?.custom_routes || []],
+      ['Admin hosts', data.coverage?.admin_hosts || []],
+    ]
+    coverage.innerHTML = groups
+      .filter(([, values]) => values.length)
+      .map(([label, values]) => `<div><strong>${esc(label)}:</strong> ${values.map((value) => `<code>${esc(value)}</code>`).join(' ')}</div>`)
+      .join('')
+  }
+  const catalog = data.catalog || []
+  const catalogCount = $('#canaryCatalogCount')
+  if (catalogCount) catalogCount.textContent = `${catalog.length} trap(s)`
+  const catalogBody = $('#canaryCatalog')
+  if (catalogBody) {
+    catalogBody.innerHTML = catalog
+      .map(
+        (entry) =>
+          `<div style="margin-bottom:.35rem"><strong>${esc(entry.name)}</strong> · ${esc(entry.label)} <span class="small">(${esc(entry.source === 'plugin' ? 'plugin built-in' : 'engine extra')})</span><div class="mono small">${esc(entry.pattern)}</div></div>`
+      )
+      .join('')
+  }
+
+  if (status) {
+    const notices = []
+    if (state.canary.error) {
+      notices.push(`<div class="notice bad"><strong>Refresh failed.</strong><div class="detail">${esc(state.canary.error.message)}</div></div>`)
+    }
+    if (!data.active) {
+      const enabled = Boolean(data.settings?.enabled)
+      notices.push(
+        `<div class="notice${enabled ? ' bad' : ''}"><strong>Canary is not active.</strong><div class="detail">${esc(data.reason || 'disabled')}</div></div>`
+      )
+    }
+    if (!data.secrets?.admin_token?.configured) {
+      notices.push('<div class="notice"><strong>Collector admin token is missing.</strong><div class="detail">Trap responses still work, but callback stats cannot be polled. Put the token at the configured file path or set CJ_CANARY_ADMIN_TOKEN.</div></div>')
+    }
+    if (data.collector?.last_error) {
+      notices.push(`<div class="notice bad"><strong>Collector poll failed.</strong><div class="detail">${esc(data.collector.last_error)}</div></div>`)
+    }
+    if (!data.traffic?.enabled) {
+      notices.push('<div class="notice"><strong>Access-log analytics is disabled.</strong><div class="detail">Trap responses are still generated, but response stats need CJ_TRAFFIC_COLLECT=1 and a readable Traefik access log.</div></div>')
+    }
+    status.innerHTML = notices.join('')
+  }
+
+  if (stats) {
+    const totals = stats.totals || {}
+    const kpis = $('#canaryKpis')
+    if (kpis) {
+      kpis.innerHTML = [
+        kpi('Trap responses', formatNumber(totals.trap_hits || 0), `last ${esc(stats.range?.key || canaryRange())}`),
+        kpi('Callbacks', formatNumber(totals.callbacks || 0), `${formatNumber(totals.unique_callback_requests || 0)} unique request(s)`),
+        kpi('Conversion', totals.conversion === null || totals.conversion === undefined ? '—' : formatValue(totals.conversion * 100, '%'), 'callbacks / responses (approx.)'),
+        kpi('Suspected AI flag', formatNumber(totals.suspected_ai || 0), 'weak initial-request signal'),
+        kpi('Late callbacks', formatNumber(totals.late_callbacks || 0), 'after token TTL'),
+        kpi('Traps hit', formatNumber(totals.traps_hit || 0), `${formatNumber(totals.hosts || 0)} host(s)`),
+      ].join('')
+    }
+    const start = new Date(stats.range?.from).getTime()
+    const end = new Date(stats.range?.to).getTime()
+    const points = (key) => (stats.series || []).map((row) => ({ at: row.at, value: row[key] }))
+    renderTimeChart($('#chart-canary'), {
+      series: [
+        { key: 'hits', label: 'Trap responses', color: chartColor(0), points: points('hits') },
+        { key: 'callbacks', label: 'Callbacks', color: chartColor(1), points: points('callbacks') },
+      ],
+      start,
+      end,
+      empty: 'No canary activity in this range yet.',
+      label: 'trap responses and callbacks',
+    })
+    const chartNote = $('#canaryChartNote')
+    if (chartNote) {
+      chartNote.textContent = `${formatNumber(totals.trap_hits || 0)} response(s) · ${formatNumber(totals.callbacks || 0)} callback(s)`
+    }
+    const activityNote = $('#canaryActivityNote')
+    if (activityNote) {
+      activityNote.textContent = `${formatNumber(totals.trap_hits || 0)} response(s) · ${formatNumber(totals.callbacks || 0)} callback(s)`
+    }
+    const coverageNote = $('#canaryCoverageNote')
+    if (coverageNote) {
+      coverageNote.textContent = `${formatNumber(totals.hosts || 0)} host(s) with activity`
+    }
+
+    const trapRows = stats.traps || []
+    const trapBody = $('#canaryTrapRows')
+    if (trapBody) {
+      trapBody.innerHTML = trapRows
+        .map(
+          (row) => `<tr>
+            <td><strong>${esc(row.name)}</strong><div class="small">${esc(row.label)}</div></td>
+            <td class="num">${formatNumber(row.hits)}</td>
+            <td class="num">${formatNumber(row.callbacks)}</td>
+            <td class="num">${row.conversion === null ? '—' : formatValue(row.conversion * 100, '%')}</td>
+            <td class="num">${formatNumber(row.suspected_ai)}</td>
+            <td class="num">${formatNumber(row.late)}</td>
+            <td class="small">${row.last_hit_at ? relativeAgo(row.last_hit_at) : 'never'}</td>
+            <td class="small">${row.last_callback_at ? relativeAgo(row.last_callback_at) : 'never'}</td>
+          </tr>`
+        )
+        .join('')
+      const empty = $('#canaryTrapEmpty')
+      if (empty) empty.style.display = trapRows.length ? 'none' : 'block'
+    }
+
+    const hostRows = stats.servers || []
+    const hostBody = $('#canaryHostRows')
+    if (hostBody) {
+      hostBody.innerHTML = hostRows
+        .map(
+          (row) => `<tr>
+            <td class="mono">${esc(row.host)}</td>
+            <td>${esc(row.server)}</td>
+            <td class="num">${formatNumber(row.hits)}</td>
+            <td class="small">${row.last_hit_at ? relativeAgo(row.last_hit_at) : 'never'}</td>
+          </tr>`
+        )
+        .join('')
+      const empty = $('#canaryHostEmpty')
+      if (empty) empty.style.display = hostRows.length ? 'none' : 'block'
+    }
+
+    const hitRows = stats.recent_hits || []
+    const hitBody = $('#canaryHitRows')
+    if (hitBody) {
+      hitBody.innerHTML = hitRows
+        .map(
+          (row) => `<tr>
+            <td class="small">${esc(formatCreated(row.at))}</td>
+            <td class="mono">${esc(row.host)}</td>
+            <td class="mono">${esc(row.path)}</td>
+            <td>${esc(row.trap)}<div class="small">${esc(row.trap_label)}</div></td>
+            <td class="small">${esc(row.client_ip || '—')}${row.country ? ` · ${esc(row.country)}` : ''}</td>
+            <td class="small">${row.bot ? 'bot-like' : 'other'}</td>
+          </tr>`
+        )
+        .join('')
+      const empty = $('#canaryHitEmpty')
+      if (empty) empty.style.display = hitRows.length ? 'none' : 'block'
+    }
+
+    const callbackRows = stats.recent_callbacks || []
+    const callbackBody = $('#canaryCallbackRows')
+    if (callbackBody) {
+      callbackBody.innerHTML = callbackRows
+        .map(
+          (row) => `<tr>
+            <td class="small">${esc(formatCreated(row.received_at))}</td>
+            <td>${esc(row.trap)}<div class="small">${esc(row.trap_label)}</div></td>
+            <td class="mono small">${esc(row.request_id)}</td>
+            <td class="small">${row.suspected_ai ? 'suspected AI' : '—'}${row.token_expired ? ' · late' : ''}</td>
+            <td class="small">${esc(row.user_agent || '—')}</td>
+            <td class="small">${esc(row.forwarded_for || row.source_ip || '—')}</td>
+          </tr>`
+        )
+        .join('')
+      const empty = $('#canaryCallbackEmpty')
+      if (empty) empty.style.display = callbackRows.length ? 'none' : 'block'
+    }
+  }
+}
+
+async function refreshCanaryCollector() {
+  try {
+    const result = await adminJson('/admin/canary/refresh', { method: 'POST' })
+    if (result?.ok) toast(`Collector polled: ${formatNumber(result.inserted || 0)} new callback(s).`, 'ok')
+    else toastError(new Error(result?.error || result?.skipped || 'collector poll failed'))
+    await loadCanary({ force: true })
+  } catch (error) {
+    toastError(error)
+  }
+}
+
+async function saveCanarySettings() {
+  const form = $('#canarySettingsForm')
+  if (!form) return
+  showFormError('#canarySettingsErr', null)
+  const ttl = form.elements.token_ttl_seconds.value.trim()
+  try {
+    await adminJson('/admin/canary/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: form.elements.enabled.checked,
+        mode: form.elements.mode.value,
+        callback_host: form.elements.callback_host.value.trim(),
+        collector_url: form.elements.collector_url.value.trim(),
+        token_ttl_seconds: ttl === '' ? null : Number(ttl),
+      }),
+    })
+    form.dataset.dirty = ''
+    showFormError('#canarySettingsErr', null)
+    toast('Canary setup saved.', 'ok')
+    await loadCanary({ force: true })
+  } catch (error) {
+    showFormError('#canarySettingsErr', error)
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
 
@@ -6301,6 +6764,9 @@ function startPolling() {
       // minute is enough and keeps the table stable while it is being read.
       if (state.route.section === 'analytics' && !state.analytics.loading && now - state.analytics.loadedAt > 60000) {
         await loadAnalytics({ force: true })
+      }
+      if (state.route.section === 'canary' && !state.canary.loading && now - state.canary.loadedAt > 60000) {
+        await loadCanary({ force: true })
       }
     } catch (error) {
       showGlobalError(error)

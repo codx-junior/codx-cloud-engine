@@ -1,0 +1,30 @@
+# Rendered by cloud/deploy/agent-canary/deploy.sh into /var/lib/agent-canary.
+# The collector is private to the host bridge address; never publish it on a
+# public interface.
+services:
+  collector:
+    image: __COLLECTOR_IMAGE__
+    container_name: __COLLECTOR_CONTAINER__
+    restart: unless-stopped
+    working_dir: /collector
+    command: ["node", "server.mjs"]
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "__COLLECTOR_CONTAINER_PORT__"
+      CANARY_LOG: "/data/callbacks.jsonl"
+    env_file:
+      - "__COLLECTOR_ENV__"
+    ports:
+      - "__COLLECTOR_BIND__:__COLLECTOR_PORT__:__COLLECTOR_CONTAINER_PORT__"
+    volumes:
+      - "__COLLECTOR_SOURCE__:/collector:ro"
+      - "__STATE_DIR__:/data"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
