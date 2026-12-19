@@ -89,6 +89,13 @@ ensure_secret() {
 ensure_secret CJ_ADMIN_PASSWORD 24
 ensure_secret CJ_SESSION_SECRET 48
 ensure_secret CJ_TRAFFIC_SALT 32
+if ! grep -qE "^CJ_ADMIN_USER=.+" .env; then
+  if grep -q "^CJ_ADMIN_USER=" .env; then
+    sed -i "s|^CJ_ADMIN_USER=.*|CJ_ADMIN_USER=admin|" .env
+  else
+    printf 'CJ_ADMIN_USER=admin\n' >> .env
+  fi
+fi
 chmod 600 .env
 
 missing=0
@@ -146,7 +153,9 @@ systemctl daemon-reload
 systemctl enable codx-cloud-engine.service >/dev/null
 systemctl restart codx-cloud-engine.service
 
-for _ in $(seq 1 40); do
+# A large database can spend a while repairing state and syncing app
+# repositories before it listens; allow up to a minute instead of 20 seconds.
+for _ in $(seq 1 120); do
   if curl -fsS http://127.0.0.1:8788/healthz >/dev/null 2>&1; then break; fi
   sleep 0.5
 done
@@ -168,6 +177,7 @@ echo "codx-cloud-engine is running."
 echo "  API:      https://${PUBLIC_HOST}/v1"
 echo "  Admin:    https://${PUBLIC_HOST}/dashboard"
 echo "  Traefik:  ${TRAEFIK_URL} (behind the admin session)"
+echo "  Admin user: $(env_value CJ_ADMIN_USER 2>/dev/null || true) (first login changes the password and enrolls 2FA)"
 echo "  Password: ${DIR}/.env (CJ_ADMIN_PASSWORD; mode 0600)"
 echo "  Token:    ${DIR}/var/token"
 echo "  Data:     ${DIR}/var"

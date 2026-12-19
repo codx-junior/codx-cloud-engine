@@ -136,6 +136,21 @@ tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: #1a1a22; }
 .table-wrap { overflow-x: auto; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* API key → server associations. The key table expands into a nested list of
+   linked servers; the server page edits the same links with checkboxes. */
+.key-servers-toggle .chev { font-size: 10px; opacity: .7; display: inline-block; transition: transform .12s ease; }
+.key-servers-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.key-servers-row td { background: #141419; padding: .65rem .75rem; }
+.key-servers-list { display: flex; flex-direction: column; gap: .45rem; }
+.key-server-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.pill.perm-pill { opacity: .4; }
+.pill.perm-pill.granted { opacity: 1; color: #b8ffd9; border-color: #1f5a41; background: #0f2a20; }
+.perm-grid { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .9rem; }
+.perm-grid label { display: inline-flex; align-items: center; gap: .3rem; margin: 0; color: var(--text); font-size: 12px; }
+.key-link-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .6rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
+.key-link-row:last-child { border-bottom: 0; }
+.key-link-main { min-width: 0; }
 .mono, code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;

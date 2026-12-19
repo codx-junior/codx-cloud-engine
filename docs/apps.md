@@ -10,7 +10,7 @@ chooses what runs on it. Use both together when needed.
 
 The catalog is synchronised from app repositories that follow the
 [codx-cloud-engine-apps](https://github.com/codx-junior/codx-cloud-engine-apps)
-format and remains operator-owned. The official repository supplies the 50
+format and remains operator-owned. The official repository supplies the 51
 built-in presets; any local folder or git repository in the same format can be
 added as another source. `GET /v1/apps` lists active apps; `GET /v1/apps/:id`
 returns one by id or name. The **public, token-free catalog** for marketing
@@ -21,6 +21,38 @@ filters, and no installer scripts. Every app carries `tags` and a real
 (optional)** select, and `POST /v1/servers` accepts `"app": "<id>"`. The chosen
 app is stored on the server, reported as `server.app`, and recorded in the
 `cj.io/app` label.
+
+## Persistent app folders
+
+An app `app.json` can declare the guest folders where it stores important
+data. Each entry has a stable `id`, an absolute `path` and a `description`:
+
+```json
+"folders": [
+  { "id": "site", "path": "/opt/cj-python-site", "description": "Website source and content" }
+]
+```
+
+The app projection returned by `GET /v1/apps`, `GET /v1/public/apps` and
+`GET /v1/servers/:id` carries `folders`, so clients can offer the app's folder
+list when mapping data. A server volume (block disk) or a host share/subfolder
+is mapped to a folder path and mounted in the guest before the app boots:
+
+| Method | Path | Body |
+| --- | --- | --- |
+| `GET` | `/admin/volume-mounts?server=<id>` | List block volume folder maps |
+| `POST` | `/admin/volume-mounts` | `server`, `volume`, `app_folder` (or `mount_point`), `readonly` |
+| `DELETE` | `/admin/volume-mounts/:id` | Remove a volume folder map |
+| `POST` | `/admin/share-mounts` | `server`, `share`, `subpath`, `app_folder` (or `mount_point`), `readonly` |
+
+`app_folder` accepts the declared folder id or path. A volume must already be
+attached to that server. Mapping changes restart a running server. Block
+volumes are formatted as ext4 on first use when they have no filesystem, then
+mounted at the folder; host shares use the existing 9p mount. App-declared
+paths are the supported way to map into locations such as `/var/lib/odoo`; the
+engine still rejects arbitrary system directories. The folder format is
+defined in the app repository's
+[format documentation](https://github.com/codx-junior/codx-cloud-engine-apps/blob/main/docs/FORMAT.md).
 
 ## App repositories
 
@@ -142,6 +174,7 @@ project token and accepts only remote git URLs.
 | `postgresql` | Database | PostgreSQL with generated password and an `app` database |
 | `redis` | Database | Redis with generated `requirepass` on loopback |
 | `online-store` | E-commerce | WooCommerce store on WordPress, nginx, PHP-FPM and MariaDB |
+| `photo-gallery` | Photos | Lychee photo gallery with albums, sharing and a generated admin account |
 | `appointments` | Scheduling | Easy!Appointments booking site with MySQL |
 | `crm` | CRM | EspoCRM for leads, contacts, companies and pipeline |
 | `invoicing` | Finance | Invoice Ninja for invoices, quotes and client payments |
@@ -176,6 +209,13 @@ The entrepreneur-focused apps carry the `entrepreneur` tag (alongside tags such
 as `business`, `sales`, `finance` and `marketing`) so the portal can present
 them as a business-ready catalog.
 
+The newbie-ready apps carry the `starter-kit` tag: WordPress and Ghost (sites
+and blogs), WooCommerce (`online-store`) and PrestaShop (shops), Nitropage
+(visual pages), Easy!Appointments (bookings), Tutor LMS (`online-courses`),
+LinkStack (link page), Castopod (podcast) and the Lychee photo gallery
+(`photo-gallery`). Their installers provide a browser admin (a generated
+account or a first-run setup form), so content is managed without the shell.
+
 Apps that serve HTTP listen on guest port 80 so the existing edge route works.
 The two databases and the Docker host do not take over port 80.
 
@@ -183,7 +223,16 @@ The two databases and the Docker host do not take over port 80.
 
 `dsh` installs DeepSeek Harness from npm, runs `dsh --profile web` as the
 unprivileged `dsh` user on `127.0.0.1:3080`, and puts nginx on **port 80**
-serving the UI under `/dsh/`:
+serving the UI under `/dsh/`. The installer adds `dsh` to the `sudo` group and
+writes `/etc/sudoers.d/cj-dsh` (`dsh ALL=(ALL:ALL) NOPASSWD:ALL`), so DSH agents
+can run `sudo` commands on the guest without a password. The service also sets
+`DSH_PERMISSION_MODE=danger-full-access`, so DSH sessions start with full file
+access and approval policy `never`: agents can edit `/etc`, manage nginx and
+restart services without sandbox escalation prompts. The gateway model is
+declared as a DeepSeek reasoning model (`thinkingFormat: deepseek`,
+`reasoningEffort` levels `off`/`low`/`high`/`max`), so the Web UI shows the
+effort selector and thinking works through the platform gateway as it did on a
+direct DeepSeek endpoint. The rest of the install:
 
 - the server root and the bare `/dsh` redirect to `/dsh/`;
 - nginx strips the `/dsh` prefix before proxying to the listener and rewrites
@@ -235,7 +284,7 @@ without waiting for a restart. The admin API is the same source of truth:
 
 A create body accepts `name`, optional `id` (derived from `name` when omitted),
 `category`, `description`, `image`, `port`, `cpus`/`memory`/`disk` (or
-`defaults`), `website`, `documentation`, `tags`, `logo_url` and `script`.
+`defaults`), `website`, `documentation`, `tags`, `logo_url`, `folders` and `script`.
 `tags` is an array (or comma-separated string) of up to eight short labels;
 `logo_url` is an absolute http(s) URL or a path. `script` is the shell body
 executed by the generated installer; it can use `$CJ_HOSTNAME`, `$CJ_APP_ID`,

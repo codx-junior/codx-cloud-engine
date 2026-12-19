@@ -62,7 +62,12 @@ curl -fsS http://127.0.0.1:8788/healthz
 
 ## API and console
 
-The engine serves `/v1/*` for automation, `/docs` for the public API reference and `/dashboard` for the password-protected operator console. The installation project token is generated once at `var/token` (mode `0600`).
+The engine serves `/v1/*` for automation, `/docs` for the public API reference
+and `/dashboard` for the operator console, protected by a username, password
+and TOTP 2FA. Sign in with `CJ_ADMIN_USER` / `CJ_ADMIN_PASSWORD` from `.env`;
+the first sign-in forces a password change and enrollment of an authenticator
+app from a QR code. The installation project token is generated once at
+`var/token` (mode `0600`).
 
 ## Project documentation
 
@@ -70,6 +75,7 @@ The engine serves `/v1/*` for automation, `/docs` for the public API reference a
 - [Operations](/operations) — Traefik, installation, backup and monitoring.
 - [Apps](/apps) — built-in app installers and deployment logs.
 - [API](/api) — API entry points and authentication.
+- [DeepSeek Harness (MCP)](/guide/mcp) — create a scoped API key, link servers and connect DSH.
 - [Security](/security) — reporting, trust model and limitations.
 
 ## Source

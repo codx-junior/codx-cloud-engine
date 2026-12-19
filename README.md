@@ -25,9 +25,10 @@ This repository contains the engine only. It does not include a tenant-facing po
 ## What it does
 
 - Creates, starts, stops, rebuilds and deletes KVM guests through a Hetzner-compatible subset of `/v1/*`.
+- Links each user-role API key to specific servers with read, restart, shutdown and delete permissions, and serves a bearer-authenticated MCP endpoint at `/api/mcp` for DeepSeek Harness agents.
 - Deploys apps from versioned app repositories (WordPress, codx-junior, DeepSeek Harness, ...) with cloud-init installers, and keeps each app's usage output and installer log in SQLite.
 - Gives each server a hostname on one shared edge IP; Traefik terminates TLS and routes by `Host()`.
-- Exposes an operator console at `/dashboard` with monitoring, volumes, server types, shares, routes, analytics, security rules, API keys and an in-browser SSH terminal.
+- Exposes an operator console at `/dashboard` with monitoring, volumes, server types, shares, routes, analytics, security rules, API keys, SSH keys and an in-browser SSH terminal.
 - Includes an optional Agent Canary edge honeypot: the plugin middleware is attached automatically to every generated server, custom route and admin host, with callback stats and setup in the console.
 - Keeps state in SQLite under `var/cloud.db`.
 - Stores the generated edge routes in the Traefik file-provider file configured by `CJ_CLOUD_TRAEFIK_ROUTES`.
@@ -93,7 +94,7 @@ See [docs/operations.md](docs/operations.md) for the host layout and operational
 
 The public reference is served at `/docs` (also `/api-docs`) and is available without an admin session. It documents authentication, scopes, endpoints and the error shape.
 
-The installation-time project token is generated once at `var/token` (mode `0600`). It is a full-access credential. Additional named API keys can be created from the console; keys are stored as hashes and can be read-only or read-write. Admin API keys can call operator endpoints, but only a browser session can create or revoke keys.
+The installation-time project token is generated once at `var/token` (mode `0600`). It is a full-access credential. Additional named API keys can be created from the console; keys are stored as hashes and can be read-only or read-write. A `user`-role key can only reach the servers linked to it, with read, restart, shutdown and delete granted per server; servers it creates are linked automatically. Link a key from a server's detail page (or the session-only `/admin/servers/:id/api-keys` API). The API key list shows the number of linked servers and expands to show each server's permissions. The installation token, `admin`-role keys and the browser console keep the operator view. Admin API keys can call operator endpoints, but only a browser session can create or revoke keys or change links.
 
 ```bash
 TOKEN="$(cat var/token)"
@@ -101,11 +102,15 @@ curl -fsS https://"$CJ_CLOUD_HOST"/v1/server_types \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-The engine implements one project and one operator surface. A project token can manage every server on the host. Treat it as an administrator credential; per-tenant ownership and authorization are outside the scope of this repository.
+The engine implements one project and one operator surface. The project token and admin keys can manage every server on the host; treat them as administrator credentials. Use a user-role API key for automation that should only reach its linked servers with the permissions you grant. The same API is projected as MCP tools at `/api/mcp`; see [docs/guide/mcp.md](docs/guide/mcp.md) for creating a scoped API key, linking servers and connecting DeepSeek Harness.
 
 ## Console
 
-The operator console is at `/dashboard` and is protected by `CJ_ADMIN_PASSWORD`. It includes:
+The operator console is at `/dashboard` and is protected by a username, password
+and TOTP 2FA. `CJ_ADMIN_USER` and `CJ_ADMIN_PASSWORD` bootstrap the first
+sign-in; that first login must replace the password and enroll an authenticator
+app by scanning the setup QR and confirming a current code before the dashboard
+opens. Both are stored in SQLite afterwards. It includes:
 
 - host and per-instance graphs (netdata plus process sampling);
 - server, volume, server-type, app deployment and host-share management (the Apps page lists repository presets, sync sources and retained installer logs);
@@ -121,7 +126,17 @@ The browser terminal uses a platform management key generated at `var/management
 
 All configuration is environment-based. [`.env.example`](.env.example) documents every variable and includes a safe hostname layout. The key security rules are:
 
-- `CJ_ADMIN_PASSWORD` and `CJ_SESSION_SECRET` are required. Sessions are bound to both; rotating either signs out every admin session.
+- `CJ_ADMIN_USER`, `CJ_ADMIN_PASSWORD` and `CJ_SESSION_SECRET` are required.
+  The env pair bootstraps the first sign-in (forced password change + 2FA
+  enrollment from a QR). Afterwards the changed password hash and TOTP secret
+  are stored in SQLite; rotating `CJ_SESSION_SECRET` signs out every session,
+  and changing the env pair resets the account to the first-sign-in setup flow
+  (the recovery path if the authenticator is lost).
+- `CJ_ADMIN_EMAIL` (optional) enables email password recovery for that address.
+  With `CJ_GMAIL_CLIENT_ID` / `CJ_GMAIL_CLIENT_SECRET` and a refresh token
+  created by `npm run gmail:auth`, **Forgot password?** on `/login` sends a
+  single-use 30-minute link through the Gmail API. `npm run admin:reset-password`
+  remains the host-level break-glass command.
 - `CJ_COOKIE_DOMAIN` defaults to the admin host. It may not cover tenant hostnames.
 - `CJ_CATALOG_FILE` points at the deployment's server/location/image/price catalog. It defaults to the neutral example under `config/`; supply your own file for production data.
 - `CJ_CLOUD_EDGE_ZONE` is the zone used to qualify simple server names. It must not be inside `CJ_CLOUD_HOST`.
@@ -156,7 +171,12 @@ bash deploy/smoke.sh
 
 See [SECURITY.md](SECURITY.md) for the reporting process and the current trust model. Important limitations of this single-host engine:
 
-- The admin console uses a password, not OIDC or MFA.
+- The admin console uses a password plus TOTP 2FA, not OIDC or WebAuthn. Email
+  password reset can be enabled for one recovery address; it also clears the
+  authenticator so the next sign-in enrolls a new one. Without email delivery,
+  reset the account with `npm run admin:reset-password` or by changing the
+  `.env` admin pair. There is no server-side session revocation list; change
+  `CJ_SESSION_SECRET` to sign out every session.
 - The engine is one project, not a multi-tenant control plane.
 - The host is trusted; a host compromise compromises every guest. Host and QEMU patching are the operator's responsibility.
 - There is no built-in HA, backup or disaster recovery. Back up `var/` and the SQLite database separately.

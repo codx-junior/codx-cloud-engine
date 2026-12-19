@@ -1,10 +1,18 @@
 apt-get update
-apt-get install -y nginx curl ca-certificates gnupg openssl
+apt-get install -y nginx curl ca-certificates gnupg openssl sudo
 curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
 apt-get install -y nodejs
 npm install -g @deepseek-ai/dsh@latest
 id -u dsh >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/dsh --shell /bin/bash dsh
 install -d -o dsh -g dsh /var/lib/dsh /var/lib/dsh/.dsh
+# DSH agents run shell commands as the dsh user; give that user passwordless
+# sudo so they can install packages and manage services on the guest.
+usermod -aG sudo dsh
+cat > /etc/sudoers.d/cj-dsh <<'SUDOERS'
+dsh ALL=(ALL:ALL) NOPASSWD:ALL
+SUDOERS
+chmod 0440 /etc/sudoers.d/cj-dsh
+visudo -cf /etc/sudoers.d/cj-dsh
 : "${CODX_JUNIOR_AI_URL:?CODX_JUNIOR_AI_URL is required}"
 : "${CODX_JUNIOR_AI_KEY:?CODX_JUNIOR_AI_KEY is required}"
 : "${CODX_JUNIOR_AI_MODEL:?CODX_JUNIOR_AI_MODEL is required}"
@@ -43,10 +51,19 @@ fs.writeFileSync(
     `        baseURL: ${quote(url)}`,
     '        compat:',
     '          maxTokensField: max_tokens',
+    '          supportsStore: false',
+    '          supportsReasoningEffort: true',
+    '          requiresReasoningContentOnAssistantMessages: true',
+    '          thinkingFormat: deepseek',
     '        models:',
     `          - id: ${quote(model)}`,
     '            contextWindow: 65536',
     '            maxTokens: 8192',
+    '            reasoningEfforts:',
+    '              off:',
+    '              low: low',
+    '              high: high',
+    '              max: max',
     '- id: agent-default-model',
     '  config:',
     '    provider: codx-junior',
@@ -71,6 +88,9 @@ User=dsh
 Group=dsh
 Environment=HOME=/var/lib/dsh
 Environment=DSH_HOME=/var/lib/dsh/.dsh
+# Agents manage the whole guest (packages, nginx, services) through sudo:
+# full filesystem access with no sandbox escalation or approval prompts.
+Environment=DSH_PERMISSION_MODE=danger-full-access
 WorkingDirectory=/var/lib/dsh
 ExecStart=/usr/bin/dsh --profile web --no-open --host 127.0.0.1 --port 3080 --trusted-host $CJ_HOSTNAME --public-url https://$CJ_HOSTNAME/dsh/
 Restart=always

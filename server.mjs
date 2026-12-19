@@ -49,9 +49,16 @@ import * as security from './lib/security.mjs'
 import * as savedQueries from './lib/queries.mjs'
 import { memoryCapacityProblem, resizeProblem } from './lib/resize.mjs'
 import * as access from './lib/access.mjs'
+import { normalizePublicKey, sameSshKey, sshFingerprint } from './lib/sshKeys.mjs'
+import { attachedSshKeys, findAttachedSshKey, registeredSshKey } from './lib/serverKeys.mjs'
 import { attachSshTerminal } from './lib/terminal.mjs'
 import { isDashboardPath, safeNext } from './lib/routing.mjs'
 import { hostWithinDomain, normalizeDomain, normalizeHostname } from './lib/domains.mjs'
+import { handleMcpPayload } from './lib/mcp.mjs'
+import * as adminAuth from './lib/adminAuth.mjs'
+import * as mail from './lib/mail.mjs'
+import { generateTotpSecret, otpauthUri, verifyTotp } from './lib/totp.mjs'
+import { qrSvg } from './lib/qr.mjs'
 
 const packageInfo = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const PRODUCT_NAME = packageInfo.name
@@ -111,6 +118,27 @@ const SESSION_SECRET = secretEnv('CJ_SESSION_SECRET', 32)
 if (ADMIN_PASSWORD === SESSION_SECRET) {
   configFail('CJ_SESSION_SECRET must be different from CJ_ADMIN_PASSWORD')
 }
+let ADMIN_USER
+try {
+  ADMIN_USER = adminAuth.normalizeAdminUsername(requiredEnv('CJ_ADMIN_USER'))
+} catch (error) {
+  configFail(`CJ_ADMIN_USER: ${error.message}`)
+}
+// Optional recovery mailbox. Password-reset links are only sent to this
+// address, and only when Gmail delivery is configured.
+const ADMIN_EMAIL = (() => {
+  const raw = String(process.env.CJ_ADMIN_EMAIL || '').trim().toLowerCase()
+  if (!raw) return ''
+  if (raw.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+    configFail('CJ_ADMIN_EMAIL must be a valid email address')
+  }
+  return raw
+})()
+if (ADMIN_EMAIL && !mail.mailConfigured()) {
+  console.warn(
+    '[auth] CJ_ADMIN_EMAIL is set but Gmail delivery is not configured (missing OAuth client/secret or refresh token); password-reset email is disabled. Run `npm run gmail:auth` or use `npm run admin:reset-password` on the host.'
+  )
+}
 
 // The admin cookie is shared with the Traefik dashboard only. It must never be
 // scoped to a parent domain that also contains tenant hosts. If an older
@@ -142,6 +170,7 @@ const TRAEFIK_DASHBOARD_URL =
   process.env.CJ_TRAEFIK_DASHBOARD_URL || `https://${TRAEFIK_HOST}/dashboard/`
 const SESSION_COOKIE = 'cj_admin'
 const SESSION_TTL = 12 * 60 * 60
+const SETUP_SESSION_TTL = 15 * 60
 const HOST_SHARES_ROOTS = String(process.env.CJ_HOST_SHARES_ROOTS || '/home/share,/tmp/cj-shares,/srv/cj-shares')
   .split(',')
   .map((value) => path.resolve(value.trim()))
@@ -285,37 +314,73 @@ function parseCookies(header = '') {
   return out
 }
 
-// Bind sessions to both server-side secrets. Rotating either the session
-// secret or the admin password invalidates every existing cookie.
-const sessionKey = createHmac('sha256', SESSION_SECRET).update(ADMIN_PASSWORD).digest()
-const hmac = (value) => createHmac('sha256', sessionKey).update(value).digest('base64url')
-
-function sessionValue() {
-  const exp = Math.floor(Date.now() / 1000) + SESSION_TTL
-  return `${exp}.${hmac(String(exp))}`
+// Sessions are bound to CJ_SESSION_SECRET and the current stored credentials
+// (password hash and TOTP state), so rotating the session secret, changing the
+// password or resetting the account invalidates every existing cookie. A
+// "setup" session only reaches the first-login password/2FA pages; "full" is
+// the operator console session.
+try {
+  adminAuth.ensureAdminAccount({ username: ADMIN_USER, password: ADMIN_PASSWORD })
+} catch (error) {
+  configFail(`admin account: ${error.message}`)
 }
 
-function verifySession(cookieHeader) {
+function sessionHmac(account, value) {
+  return createHmac('sha256', SESSION_SECRET)
+    .update('cj-admin-session-v2\0')
+    .update(account.username)
+    .update('\0')
+    .update(account.password_hash)
+    .update('\0')
+    .update(String(account.totp_enabled || 0))
+    .update('\0')
+    .update(String(account.password_changed || 0))
+    .update('\0')
+    .update(value)
+    .digest('base64url')
+}
+
+function sessionValue(scope, account) {
+  const ttl = scope === 'setup' ? SETUP_SESSION_TTL : SESSION_TTL
+  const exp = Math.floor(Date.now() / 1000) + ttl
+  const payload = `${scope}.${exp}`
+  return `${payload}.${sessionHmac(account, payload)}`
+}
+
+function readSession(cookieHeader) {
   const token = parseCookies(cookieHeader)[SESSION_COOKIE]
-  if (!token) return false
-  const [exp, sig] = token.split('.')
-  if (!exp || !sig || Number(exp) < Math.floor(Date.now() / 1000)) return false
-  const expected = hmac(exp)
+  if (!token) return null
+  const parts = String(token).split('.')
+  if (parts.length !== 3) return null
+  const [scope, exp, sig] = parts
+  if (!['full', 'setup'].includes(scope) || !/^\d+$/.test(exp)) return null
+  if (Number(exp) < Math.floor(Date.now() / 1000)) return null
+  const account = adminAuth.getAdminAccount()
+  if (!account) return null
+  const expected = sessionHmac(account, `${scope}.${exp}`)
   const left = Buffer.from(sig)
   const right = Buffer.from(expected)
-  return left.length === right.length && timingSafeEqual(left, right)
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return null
+  return { scope, exp: Number(exp), account }
+}
+
+function verifySession(cookieHeader, scope = 'full') {
+  const session = readSession(cookieHeader)
+  return Boolean(session && session.scope === scope && !adminAuth.adminNeedsSetup(session.account))
 }
 
 const isHttps = (req) =>
   req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket.encrypted)
 
-function sessionCookie(req) {
+function sessionCookie(req, scope = 'full', account = adminAuth.getAdminAccount()) {
+  if (!account) return ''
+  const ttl = scope === 'setup' ? SETUP_SESSION_TTL : SESSION_TTL
   const parts = [
-    `${SESSION_COOKIE}=${sessionValue()}`,
+    `${SESSION_COOKIE}=${sessionValue(scope, account)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
-    `Max-Age=${SESSION_TTL}`,
+    `Max-Age=${ttl}`,
   ]
   if (COOKIE_DOMAIN) parts.push(`Domain=${COOKIE_DOMAIN}`)
   if (isHttps(req)) parts.push('Secure')
@@ -352,13 +417,6 @@ function sendCookies(res, cookies) {
   res.setHeader('Set-Cookie', list.length === 1 ? list[0] : list)
 }
 
-function passwordOk(input) {
-  if (!ADMIN_PASSWORD) return false
-  const left = createHash('sha256').update(String(input || '')).digest()
-  const right = createHash('sha256').update(ADMIN_PASSWORD).digest()
-  return timingSafeEqual(left, right)
-}
-
 const loginAttempts = new Map()
 function loginAllowed(ip) {
   const at = Date.now()
@@ -376,22 +434,33 @@ function loginAllowed(ip) {
   return record.count <= 10
 }
 
+const passwordResetRequests = new Map()
+function passwordResetRequestAllowed(ip) {
+  const at = Date.now()
+  if (passwordResetRequests.size > 10_000) {
+    for (const [key, entry] of passwordResetRequests) {
+      if (entry.reset < at) passwordResetRequests.delete(key)
+    }
+  }
+  const record = passwordResetRequests.get(ip)
+  if (!record || record.reset < at) {
+    passwordResetRequests.set(ip, { count: 1, reset: at + 15 * 60 * 1000 })
+    return true
+  }
+  record.count += 1
+  return record.count <= 5
+}
+
+let lastResetEmailAt = 0
+
 function clientIp(req) {
   return String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim()
 }
 
-function loginPage(error = '', next = '/dashboard') {
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(PRODUCT_NAME)} · sign in</title>
-<meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#0e0e12">
-<link rel="icon" href="/console/favicon.svg" type="image/svg+xml">
-<link rel="icon" href="/console/favicon-32.png" sizes="32x32" type="image/png">
-<style>
+const AUTH_STYLES = `
 :root{--bg:#0e0e12;--panel:#16161d;--line:#2a2a36;--text:#ececf1;--muted:#9a9aa8;--accent:#dc28aa;--accent2:#8f008f}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(900px 500px at 20% 0%,#2a1024,#0e0e12 60%);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-.card{width:min(420px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:1.5rem}
+.card{width:min(460px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:1.5rem}
 .brand{display:flex;align-items:center;gap:.7rem;margin-bottom:1rem}.logo{width:36px;height:36px;display:block;flex:none}
 h1{font-size:16px;margin:0}.sub{color:var(--muted);font-size:12px}
 label{display:block;color:var(--muted);font-size:12px;margin:.8rem 0 .3rem}
@@ -399,19 +468,148 @@ input{width:100%;background:#0b0b0f;border:1px solid var(--line);color:var(--tex
 button{width:100%;margin-top:1rem;background:linear-gradient(135deg,var(--accent),var(--accent2));border:0;color:#fff;font-weight:650;padding:.65rem .8rem;border-radius:10px;cursor:pointer}
 .err{margin-top:.8rem;color:#ffb3ba;background:#2a1015;border:1px solid #5a1f29;border-radius:9px;padding:.55rem .65rem;font-size:12px}
 .hint{color:var(--muted);font-size:12px;margin-top:1rem;line-height:1.5}
-</style></head><body>
+.hint a{color:#f3a5dd}
+.qr{margin:1rem auto;width:min(260px,100%);background:#fff;border-radius:12px;padding:8px}
+.qr svg{display:block;width:100%;height:auto}
+.secret{display:block;word-break:break-all;background:#0b0b0f;border:1px solid var(--line);border-radius:9px;padding:.55rem .65rem;margin-top:.4rem;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.steps{display:flex;gap:.5rem;margin:0 0 .9rem;font-size:12px;color:var(--muted)}
+.steps span{padding:.2rem .5rem;border:1px solid var(--line);border-radius:999px}
+.steps .on{color:#fff;border-color:var(--accent)}
+`
+
+function authPage({ title, body }) {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(PRODUCT_NAME)} · ${escapeHtml(title)}</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0e0e12">
+<link rel="icon" href="/console/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/console/favicon-32.png" sizes="32x32" type="image/png">
+<style>${AUTH_STYLES}</style></head><body>
 <div class="card">
   <div class="brand"><img class="logo" src="/console/logo.svg" width="36" height="36" alt=""><div><h1>${escapeHtml(PRODUCT_NAME)}</h1><div class="sub">admin console</div></div></div>
-  <form method="post" action="/login">
+  ${body}
+</div></body></html>`
+}
+
+function sendAuthHtml(res, status, html, headers = {}) {
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': Buffer.byteLength(html),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    ...headers,
+  })
+  res.end(html)
+}
+
+function loginPage(error = '', next = '/dashboard') {
+  const account = adminAuth.getAdminAccount()
+  const needsSetup = adminAuth.adminNeedsSetup(account)
+  const codeField = needsSetup
+    ? ''
+    : `    <label for="code">2FA code</label>
+    <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="123456" required>
+`
+  return authPage({
+    title: 'sign in',
+    body: `<form method="post" action="/login">
     <input type="hidden" name="next" value="${escapeHtml(safeNext(next))}">
-    <label for="password">Admin password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+    <label for="username">Admin user${ADMIN_EMAIL ? ' or recovery email' : ''}</label>
+    <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+${codeField}    <p class="hint" style="margin:.35rem 0 0">${needsSetup
+      ? account && account.password_changed
+        ? 'Sign in with your password to finish setting up two-factor authentication.'
+        : 'First sign-in: enter the bootstrap user and password. You will be taken to the password change and 2FA setup page.'
+      : 'Enter the current 6-digit code from your authenticator app.'}</p>
     <button type="submit">Sign in</button>
   </form>
   ${error ? `<div class="err">${escapeHtml(error)}</div>` : ''}
-  <p class="hint">The password comes from <code>CJ_ADMIN_PASSWORD</code> in the service environment. The session cookie is scoped to this admin host.</p>
-  <p class="hint"><a href="/docs">API documentation</a></p>
-</div></body></html>`
+  <p class="hint">The admin user and first password come from <code>CJ_ADMIN_USER</code> and <code>CJ_ADMIN_PASSWORD</code>. On the first sign-in you must change the password and enroll an authenticator app. After that, sign in with the new password and your 2FA code.</p>
+  <p class="hint"><a href="/forgot-password">Forgot password?</a></p>
+  <p class="hint"><a href="/docs">API documentation</a></p>`,
+  })
+}
+
+function passwordResetAvailable() {
+  return Boolean(ADMIN_EMAIL && mail.mailConfigured())
+}
+
+function forgotPasswordPage({ message = '', error = '' } = {}) {
+  const available = passwordResetAvailable()
+  const content = available
+    ? `<p class="hint" style="margin-top:0">Enter the recovery email configured for the admin account. We will send a single-use link that expires in 30 minutes.</p>
+  <form method="post" action="/forgot-password">
+    <label for="email">Recovery email</label>
+    <input id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" required autofocus>
+    <button type="submit">Send reset link</button>
+  </form>`
+    : `<p class="hint" style="margin-top:0">Password reset email is not configured on this server. Reset the admin password from the host with <code>npm run admin:reset-password</code>.</p>`
+  return authPage({
+    title: 'reset password',
+    body: `${content}
+  ${message ? `<div class="hint">${escapeHtml(message)}</div>` : ''}
+  ${error ? `<div class="err">${escapeHtml(error)}</div>` : ''}
+  <p class="hint"><a href="/login">Back to sign in</a></p>`,
+  })
+}
+
+function resetPasswordPage({ token = '', error = '' } = {}) {
+  return authPage({
+    title: 'choose a new password',
+    body: `<p class="hint" style="margin-top:0">Choose a new password for the admin account. Resetting signs out existing sessions and clears the current authenticator, so the next sign-in enrolls a new one.</p>
+  <form method="post" action="/reset-password">
+    <input type="hidden" name="token" value="${escapeHtml(token)}">
+    <label for="new_password">New password (at least 12 characters)</label>
+    <input id="new_password" name="new_password" type="password" autocomplete="new-password" minlength="12" required autofocus>
+    <label for="confirm_password">Confirm new password</label>
+    <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" minlength="12" required>
+    <button type="submit">Reset password</button>
+  </form>
+  ${error ? `<div class="err">${escapeHtml(error)}</div>` : ''}
+  <p class="hint"><a href="/forgot-password">Request a new link</a> · <a href="/login">Back to sign in</a></p>`,
+  })
+}
+
+function setupPage({ step, account, secret = '', uri = '', error = '' }) {
+  const steps = `<div class="steps"><span class="${step === 'password' ? 'on' : ''}">1 · Change password</span><span class="${step === 'totp' ? 'on' : ''}">2 · Authenticator 2FA</span></div>`
+  if (step === 'password') {
+    return authPage({
+      title: 'first sign-in',
+      body: `${steps}
+  <form method="post" action="/setup/password">
+    <p class="hint" style="margin-top:0">This is the first sign-in for <strong>${escapeHtml(account.username)}</strong>. Replace the bootstrap password from <code>.env</code> before continuing.</p>
+    <label for="current_password">Current password</label>
+    <input id="current_password" name="current_password" type="password" autocomplete="current-password" required autofocus>
+    <label for="new_password">New password (at least 12 characters)</label>
+    <input id="new_password" name="new_password" type="password" autocomplete="new-password" minlength="12" required>
+    <label for="confirm_password">Confirm new password</label>
+    <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" minlength="12" required>
+    <button type="submit">Change password and continue</button>
+  </form>
+  ${error ? `<div class="err">${escapeHtml(error)}</div>` : ''}`,
+    })
+  }
+  return authPage({
+    title: 'set up 2FA',
+    body: `${steps}
+  <p class="hint" style="margin-top:0">Scan this QR code with an authenticator app for <strong>${escapeHtml(account.username)}</strong>, or enter the setup key manually. Then enter the current 6-digit code to test and save it. Nothing is enabled unless the code matches.</p>
+  <div class="qr">${qrSvg(uri, { label: 'Authenticator setup QR code' })}</div>
+  <label>Manual setup key</label>
+  <code class="secret" id="totp-secret">${escapeHtml(secret)}</code>
+  <form method="post" action="/setup/2fa">
+    <label for="code">6-digit code from the app</label>
+    <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="123456" autofocus required>
+    <button type="submit">Test and save 2FA</button>
+  </form>
+  ${error ? `<div class="err">${escapeHtml(error)}</div>` : ''}
+  <p class="hint">If you lose the authenticator, change <code>CJ_ADMIN_USER</code> or <code>CJ_ADMIN_PASSWORD</code> in <code>.env</code> and restart: that resets the account to this first-sign-in flow.</p>`,
+  })
 }
 
 async function proxyAdmin(req, res, url, body) {
@@ -436,6 +634,31 @@ async function proxyAdmin(req, res, url, body) {
   res.end(buffer)
 }
 
+// The MCP server calls the public API over the loopback listener with the
+// caller's own bearer token, so every tool is subject to the same token scope,
+// validation and action semantics as a direct request.
+async function callLocalApi(request, authorization) {
+  const headers = { Accept: 'application/json' }
+  if (authorization) headers.Authorization = authorization
+  const init = { method: request.method, headers }
+  if (request.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    init.body = JSON.stringify(request.body)
+  }
+  const query = request.query ? `?${request.query}` : ''
+  const response = await fetch(`http://127.0.0.1:${LOCAL_PORT}${request.path}${query}`, init)
+  const text = await response.text()
+  let payload = null
+  if (text) {
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      payload = text
+    }
+  }
+  return { status: response.status, payload }
+}
+
 function templateHtml(file, values) {
   let body = readFileSync(file, 'utf8')
   for (const [name, value] of Object.entries(values)) {
@@ -457,9 +680,15 @@ function dashboardHtml() {
 }
 
 function serveDashboard(req, res, url) {
-  if (!verifySession(req.headers.cookie)) {
+  const session = readSession(req.headers.cookie)
+  if (!session) {
     const next = encodeURIComponent(`${url.pathname}${url.search}`)
     res.writeHead(302, { Location: `/login?next=${next}` })
+    res.end()
+    return
+  }
+  if (session.scope !== 'full' || adminAuth.adminNeedsSetup(session.account)) {
+    res.writeHead(302, { Location: '/setup' })
     res.end()
     return
   }
@@ -729,15 +958,113 @@ function publicServerJson(row, options) {
   return rest
 }
 
-function serverRow(id) {
+// A user-role API key only reaches the servers explicitly linked to it. Each
+// link grants read, restart, shutdown and delete separately. The installation
+// project token, admin-role keys and the browser console are operator
+// credentials and keep the full view. Volumes keep their creator ownership.
+const SERVER_LINK_PERMISSION_COLUMNS = {
+  read: 'can_read',
+  restart: 'can_restart',
+  shutdown: 'can_shutdown',
+  delete: 'can_delete',
+}
+
+function ownerScoped(auth) {
+  return Boolean(auth) && auth.role !== 'admin'
+}
+
+function linkScoped(auth) {
+  return Boolean(auth) && auth.kind === 'api_key' && auth.role !== 'admin'
+}
+
+function linkedServer(auth, serverId) {
+  if (!linkScoped(auth)) return null
+  return (
+    db
+      .prepare('select * from api_key_servers where api_key_id = ? and server_id = ?')
+      .get(Number(auth.id), Number(serverId)) || null
+  )
+}
+
+function serverLinked(auth, serverId) {
+  return !linkScoped(auth) || Boolean(linkedServer(auth, serverId))
+}
+
+function serverCan(auth, serverId, permission) {
+  if (!linkScoped(auth)) return true
+  const link = linkedServer(auth, serverId)
+  const column = SERVER_LINK_PERMISSION_COLUMNS[permission]
+  return Boolean(link && column && link[column])
+}
+
+function serverReadable(auth, row) {
+  return !linkScoped(auth) || serverCan(auth, row.id, 'read')
+}
+
+function requireServerPermission(auth, row, permission) {
+  if (serverCan(auth, row.id, permission)) return
+  const label = permission === 'operator' ? 'manage' : permission
+  throw new ApiError(403, 'insufficient_scope', `this API key lacks the ${label} permission for server #${row.id}`)
+}
+
+function linkServerToApiKey(apiKeyId, serverId, permissions = {}) {
+  const at = now()
+  const flags = ['read', 'restart', 'shutdown', 'delete'].map((name) => (permissions[name] ? 1 : 0))
+  db.prepare(
+    `insert into api_key_servers
+       (api_key_id, server_id, can_read, can_restart, can_shutdown, can_delete, created, updated)
+     values (?, ?, ?, ?, ?, ?, ?, ?)
+     on conflict(api_key_id, server_id) do update set
+       can_read = excluded.can_read,
+       can_restart = excluded.can_restart,
+       can_shutdown = excluded.can_shutdown,
+       can_delete = excluded.can_delete,
+       updated = excluded.updated`
+  ).run(Number(apiKeyId), Number(serverId), ...flags, at, at)
+}
+
+function unlinkServerFromApiKey(apiKeyId, serverId) {
+  return db
+    .prepare('delete from api_key_servers where api_key_id = ? and server_id = ?')
+    .run(Number(apiKeyId), Number(serverId)).changes
+}
+
+function ownedBy(auth, row) {
+  return !ownerScoped(auth) || Number(row.owner_key_id) === Number(auth.id)
+}
+
+function ownerKeyIdForCreate(auth) {
+  return ownerScoped(auth) ? Number(auth.id) : 0
+}
+
+function actionVisible(row, auth) {
+  if (!linkScoped(auth)) {
+    if (!ownerScoped(auth)) return true
+    // A user key's earlier volume history keeps the creator boundary. Server
+    // actions follow the server link instead.
+  }
+  if (row.resource_type === 'server') {
+    // An action id comes back from the mutation itself; a key with restart,
+    // shutdown or delete but no read must still be able to poll its result.
+    return serverLinked(auth, row.resource_id)
+  }
+  if (row.resource_type === 'volume') {
+    const volume = db.prepare('select owner_key_id from volumes where id = ?').get(row.resource_id)
+    return Boolean(volume) && Number(volume.owner_key_id) === Number(auth.id)
+  }
+  return false
+}
+
+function serverRow(id, auth = null, permission = 'read') {
   const row = db.prepare('select * from servers where id = ? and deleted_at is null').get(id)
-  if (!row) throw new ApiError(404, 'not_found', 'server not found')
+  if (!row || !serverLinked(auth, row.id)) throw new ApiError(404, 'not_found', 'server not found')
+  requireServerPermission(auth, row, permission)
   return row
 }
 
-function volumeRow(id) {
+function volumeRow(id, auth = null) {
   const row = db.prepare('select * from volumes where id = ? and deleted_at is null').get(id)
-  if (!row) throw new ApiError(404, 'not_found', 'volume not found')
+  if (!row || !ownedBy(auth, row)) throw new ApiError(404, 'not_found', 'volume not found')
   return row
 }
 
@@ -789,6 +1116,29 @@ function mountsFor(serverId) {
     .map((row) => ({ ...row, host_path: path.join(row.share_root, row.subpath || '') }))
 }
 
+function volumeMountsFor(serverId) {
+  return db
+    .prepare(
+      `select m.*, v.name as volume_name, v.size as volume_size
+       from volume_mounts m join volumes v on v.id = m.volume_id
+       where m.server_id = ? order by m.id`
+    )
+    .all(serverId)
+}
+
+function appFoldersFor(server) {
+  if (!server?.app_id) return []
+  const app = apps.appForServer(server)
+  return Array.isArray(app?.folders) ? app.folders : []
+}
+
+function findAppFolder(server, reference) {
+  const text = String(reference ?? '').trim()
+  if (!text) return null
+  const folders = appFoldersFor(server)
+  return folders.find((folder) => folder.id === text || folder.path === text) || null
+}
+
 function mountJson(row) {
   const server = db.prepare('select id, name from servers where id = ?').get(row.server_id)
   const share = db.prepare('select name, host_path from shares where id = ?').get(row.share_id)
@@ -802,9 +1152,28 @@ function mountJson(row) {
     mount_point: row.mount_point,
     readonly: Boolean(row.readonly),
     mount_tag: row.mount_tag,
+    app_folder: row.app_folder || '',
     host_path: row.host_path || (share ? path.join(share.host_path, row.subpath || '') : null),
     created: row.created,
     mount_command: `mkdir -p ${row.mount_point} && mount -t 9p -o trans=virtio,version=9p2000.L,cache=none${row.readonly ? ',ro' : ''} ${row.mount_tag} ${row.mount_point}`,
+  }
+}
+
+function volumeMountJson(row) {
+  const server = db.prepare('select id, name from servers where id = ?').get(row.server_id)
+  return {
+    id: row.id,
+    server: row.server_id,
+    server_name: server?.name || null,
+    volume: row.volume_id,
+    volume_name: row.volume_name || null,
+    volume_size: row.volume_size ?? null,
+    app_folder: row.app_folder || '',
+    mount_point: row.mount_point,
+    readonly: Boolean(row.readonly),
+    linux_device: `/dev/disk/by-id/virtio-vol${row.volume_id}`,
+    created: row.created,
+    mount_command: `mkdir -p ${row.mount_point} && mount -t ext4 -o ${row.readonly ? 'ro' : 'rw'} /dev/disk/by-id/virtio-vol${row.volume_id} ${row.mount_point}`,
   }
 }
 
@@ -892,14 +1261,22 @@ function isAllowedHostPath(resolved) {
   return HOST_SHARES_ROOTS.some((root) => resolved === root || resolved.startsWith(`${root}${path.sep}`))
 }
 
-function validateMountPoint(value) {
+function validateMountPoint(value, { appFolders = [] } = {}) {
   const point = path.posix.normalize(String(value || '').trim())
-  if (!point.startsWith('/') || point === '/' || point.includes('..') || point.length > 128) {
+  if (!point.startsWith('/') || point === '/' || point.split('/').includes('..') || point.length > 128) {
     throw new ApiError(400, 'invalid_input', 'mount_point must be an absolute path under a data location')
   }
+  // App-declared folders are explicit, validated destinations inside the app;
+  // they may live under /var/lib, /etc/<app>, /home/<app>, etc. Arbitrary
+  // system directories still remain refused.
+  if (appFolders.some((folder) => folder.path === point)) return point
   const reserved = ['/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot', '/dev', '/proc', '/sys', '/var', '/run', '/root', '/home']
   if (reserved.some((prefix) => point === prefix || point.startsWith(`${prefix}/`))) {
-    throw new ApiError(400, 'invalid_input', `mount_point ${point} would hide a system directory`)
+    throw new ApiError(
+      400,
+      'invalid_input',
+      `mount_point ${point} would hide a system directory; map it to a folder declared by the app instead`
+    )
   }
   return point
 }
@@ -926,7 +1303,7 @@ function restartForMounts(server, command, payload = {}) {
   const action = createAction(command, 'server', server.id, payload)
   runAction(action.id, async (report) => {
     report(10)
-    engine.writeMountConfig(server.id, mountsFor(server.id))
+    engine.writeMountConfig(server.id, mountsFor(server.id), volumeMountsFor(server.id))
     if (!engine.isRunning(server.id)) {
       report(100)
       return
@@ -1003,7 +1380,36 @@ function migrateLegacyShares() {
   }
 }
 
+function apiKeyServerLinks(apiKeyId) {
+  return db
+    .prepare(
+      `select l.server_id, l.can_read, l.can_restart, l.can_shutdown, l.can_delete,
+              s.name, s.hostname, s.status
+         from api_key_servers l
+         join servers s on s.id = l.server_id and s.deleted_at is null
+        where l.api_key_id = ?
+        order by s.id`
+    )
+    .all(Number(apiKeyId))
+}
+
+function serverLinkJson(row) {
+  return {
+    id: row.server_id,
+    name: row.name,
+    hostname: row.hostname,
+    status: row.status,
+    permissions: {
+      read: Boolean(row.can_read),
+      restart: Boolean(row.can_restart),
+      shutdown: Boolean(row.can_shutdown),
+      delete: Boolean(row.can_delete),
+    },
+  }
+}
+
 function apiKeyJson(row) {
+  const servers = apiKeyServerLinks(row.id).map(serverLinkJson)
   return {
     id: row.id,
     name: row.name,
@@ -1014,6 +1420,8 @@ function apiKeyJson(row) {
     last_used_at: row.last_used_at || null,
     revoked_at: row.revoked_at || null,
     active: !row.revoked_at,
+    server_count: servers.length,
+    servers,
   }
 }
 
@@ -1329,11 +1737,195 @@ function resolveSshKeys(input) {
   return keys
 }
 
-function parseServerId(value) {
+function sshKeyName(value) {
+  const name = String(value || '').trim()
+  if (!name) throw new ApiError(400, 'invalid_input', 'name is required')
+  if (name.length > 64) throw new ApiError(400, 'invalid_input', 'name must be at most 64 characters')
+  if (/[\u0000-\u001f\u007f]/.test(name)) throw new ApiError(400, 'invalid_input', 'name must not contain control characters')
+  return name
+}
+
+function sshKeyLabels(value) {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new ApiError(400, 'invalid_input', 'labels must be an object')
+  }
+  const labels = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (!key || key.length > 64) throw new ApiError(400, 'invalid_input', 'label keys must be 1-64 characters')
+    labels[key] = String(entry ?? '').slice(0, 256)
+  }
+  return labels
+}
+
+function sshKeyFromInput(value) {
+  try {
+    const publicKey = normalizePublicKey(value)
+    return { public_key: publicKey, fingerprint: sshFingerprint(publicKey) }
+  } catch (error) {
+    throw new ApiError(400, 'invalid_input', error.message)
+  }
+}
+
+// Resolve a key reference for a server endpoint. Accepts a registered key id or
+// name, a raw public key (which is registered on the fly when it is new), or a
+// full object. The key registry is the project-wide catalog; enrolling a raw
+// public key here is what makes "paste a key on the server page" work.
+function resolveServerKeyInput(body, { register = true } = {}) {
+  const input = body || {}
+  const reference = input.ssh_key ?? input.key ?? input.key_id ?? input.ssh_key_id
+  if (reference !== undefined && reference !== null && String(reference).trim() !== '') {
+    const row = registeredSshKey(reference)
+    if (!row) throw new ApiError(400, 'invalid_input', `unknown ssh key: ${reference}`)
+    return row
+  }
+  if (input.public_key === undefined || input.public_key === null || String(input.public_key).trim() === '') {
+    throw new ApiError(400, 'invalid_input', 'provide ssh_key (id or name) or public_key')
+  }
+  const parsed = sshKeyFromInput(input.public_key)
+  const existing = db
+    .prepare('select * from ssh_keys where fingerprint = ? and deleted_at is null order by id limit 1')
+    .get(parsed.fingerprint)
+  if (existing) return existing
+  if (!register) throw new ApiError(400, 'invalid_input', 'public_key is not registered')
+  const name = sshKeyName(
+    input.name || `key-${parsed.fingerprint.replace(/^SHA256:/, '').slice(0, 12).toLowerCase()}`
+  )
+  if (db.prepare('select 1 from ssh_keys where lower(name) = lower(?) and deleted_at is null').get(name)) {
+    throw new ApiError(409, 'uniqueness_error', 'an ssh key with this name already exists')
+  }
+  const info = db
+    .prepare(
+      'insert into ssh_keys (project_id, name, fingerprint, public_key, labels, created) values (?, ?, ?, ?, ?, ?)'
+    )
+    .run(PROJECT_ID, name, parsed.fingerprint, parsed.public_key, '{}', now())
+  return db.prepare('select * from ssh_keys where id = ?').get(Number(info.lastInsertRowid))
+}
+
+function sshExposureUpdate(server, exposed) {
+  const labels = parseLabels(server.labels)
+  if (exposed) labels['cj.io/ssh-port'] = String(server.ssh_port)
+  else delete labels['cj.io/ssh-port']
+  db.prepare('update servers set ssh_public = ?, labels = ?, updated = ? where id = ?').run(
+    exposed ? 1 : 0,
+    JSON.stringify(labels),
+    now(),
+    server.id
+  )
+  return serverRow(server.id)
+}
+
+async function restartServerForSshChange(row) {
+  if (engine.isRunning(row.id)) {
+    await engine.stop(row.id, 'shutdown')
+    if (engine.isRunning(row.id)) throw new Error('could not stop the server to apply the SSH key change')
+  }
+  setStatus(row.id, 'starting')
+  engine.writeMountConfig(row.id, mountsFor(row.id), volumeMountsFor(row.id))
+  await engine.start(serverRow(row.id), volumesFor(row.id), mountsFor(row.id), routesFor(row.id))
+  const ready = await engine.waitSshBanner(row.ssh_port, '127.0.0.1', 120000)
+  if (!ready) {
+    setStatus(row.id, 'unknown')
+    throw new Error('the server did not become reachable over SSH after the key change')
+  }
+  setStatus(row.id, 'running')
+}
+
+async function changeServerSshKey({ serverId, keyRow = null, action, identifier = '', auth = null }) {
+  const server = serverRow(serverId, auth, 'operator')
+  assertFree('server', server.id)
+  const management = access.managementPublicKey()
+  const current = engine.seedTenantKeysFor(server.id, management)
+  let target = keyRow
+  let next
+  if (action === 'attach') {
+    if (!target) throw new ApiError(400, 'invalid_input', 'ssh_key is required')
+    const present = current.some((publicKey) => sameSshKey(publicKey, target.public_key))
+    next = present ? current : [...current, target.public_key]
+  } else {
+    target = findAttachedSshKey(server, identifier, { managementKey: management })
+    if (!target) throw new ApiError(404, 'not_found', 'ssh key is not authorized on this server')
+    next = current.filter((publicKey) => !sameSshKey(publicKey, target.public_key))
+  }
+  const wasRunning = engine.isRunning(server.id)
+  const previousExposed = Boolean(server.ssh_public)
+  const previousPasswordAuth = current.length === 0
+  const nextExposed = next.length > 0
+  const exposureChanged = previousExposed !== nextExposed
+  // With tenant keys present the guest is key-only, matching a create that
+  // supplied keys; without them it falls back to the keyless password policy.
+  const passwordAuth = !nextExposed
+  const command = action === 'attach' ? 'attach_ssh_key' : 'detach_ssh_key'
+  const actionRow = createAction(command, 'server', server.id, {
+    ssh_key_id: target.id ?? null,
+    name: target.name || '',
+    fingerprint: target.fingerprint || '',
+  })
+  let guestApplied = false
+  try {
+    const applied = await access.applyAuthorizedKey(server, target.public_key, {
+      action: action === 'attach' ? 'add' : 'remove',
+      passwordAuth,
+    })
+    guestApplied = true
+    await engine.rewriteSeedKeys(server, next, management)
+    sshExposureUpdate(server, nextExposed)
+    let restarted = false
+    let restartError = null
+    const needsRestart = Boolean(applied.was_running) && (Boolean(applied.stopped) || exposureChanged)
+    if (needsRestart) {
+      try {
+        await restartServerForSshChange(serverRow(server.id))
+        restarted = true
+      } catch (error) {
+        restartError = error.message
+      }
+    }
+    if (restartError) finishAction(actionRow.id, new Error(restartError))
+    else finishAction(actionRow.id)
+    const updated = serverRow(server.id)
+    return {
+      server: serverJson(updated, { detail: true }),
+      ssh_keys: attachedSshKeys(updated, { managementKey: management }),
+      method: applied.method,
+      restarted,
+      restart_error: restartError,
+      online_error: applied.online_error,
+      action: actionJson(db.prepare('select * from actions where id = ?').get(actionRow.id)),
+    }
+  } catch (error) {
+    if (guestApplied) {
+      try {
+        await access.applyAuthorizedKey(server, target.public_key, {
+          action: action === 'attach' ? 'remove' : 'add',
+          passwordAuth: previousPasswordAuth,
+        })
+        await engine.rewriteSeedKeys(server, current, management)
+      } catch (rollbackError) {
+        console.error('[ssh] could not roll back the key change:', rollbackError.message)
+      }
+    }
+    if (wasRunning && !engine.isRunning(server.id)) {
+      try {
+        await restartServerForSshChange(serverRow(server.id))
+      } catch (restartError) {
+        console.error('[ssh] could not restart the server after a failed key change:', restartError.message)
+      }
+    }
+    finishAction(actionRow.id, error)
+    if (error instanceof ApiError) throw error
+    throw new ApiError(500, 'action_failed', `could not ${action} the SSH key: ${error.message}`, {
+      online_error: error.online_error || null,
+    })
+  }
+}
+
+function parseServerId(value, auth = null) {
   const row = db
     .prepare('select * from servers where (id = ? or lower(name) = lower(?)) and deleted_at is null')
     .get(Number(value) || 0, String(value))
-  if (!row) throw new ApiError(404, 'not_found', 'server not found')
+  if (!row || !serverLinked(auth, row.id)) throw new ApiError(404, 'not_found', 'server not found')
+  requireServerPermission(auth, row, 'read')
   return row
 }
 
@@ -1467,6 +2059,12 @@ function appInput(body, { existing = null, creating = false } = {}) {
   } catch (error) {
     throw new ApiError(400, 'invalid_input', error.message)
   }
+  let folders
+  try {
+    folders = apps.normaliseFolders(body.folders !== undefined ? body.folders : existing?.folders ?? [])
+  } catch (error) {
+    throw new ApiError(400, 'invalid_input', error.message)
+  }
   return {
     id,
     name,
@@ -1480,6 +2078,7 @@ function appInput(body, { existing = null, creating = false } = {}) {
     tags,
     logo_url: logoUrl,
     env,
+    folders,
     script,
   }
 }
@@ -1705,20 +2304,18 @@ route('GET', '/v1/ssh_keys', ({ res, url }) => {
 })
 
 route('POST', '/v1/ssh_keys', ({ res, body }) => {
-  const name = String(body.name || '').trim()
-  const publicKey = String(body.public_key || '').trim()
-  if (!name) throw new ApiError(400, 'invalid_input', 'name is required')
-  if (!publicKey.startsWith('ssh-')) throw new ApiError(400, 'invalid_input', 'public_key must be an SSH public key')
+  const name = sshKeyName(body.name)
+  const parsed = sshKeyFromInput(body.public_key)
+  const labels = sshKeyLabels(body.labels)
   const duplicate = db
     .prepare('select 1 from ssh_keys where lower(name) = lower(?) and deleted_at is null')
     .get(name)
   if (duplicate) throw new ApiError(409, 'uniqueness_error', 'an ssh key with this name already exists')
-  const parts = publicKey.split(/\s+/)
-  const blob = Buffer.from(parts[1] || '', 'base64')
-  const fingerprint = `SHA256:${createHash('sha256').update(blob).digest('base64').replace(/=+$/, '')}`
   const info = db
-    .prepare('insert into ssh_keys (project_id, name, fingerprint, public_key, created) values (?, ?, ?, ?, ?)')
-    .run(PROJECT_ID, name, fingerprint, publicKey, now())
+    .prepare(
+      'insert into ssh_keys (project_id, name, fingerprint, public_key, labels, created) values (?, ?, ?, ?, ?, ?)'
+    )
+    .run(PROJECT_ID, name, parsed.fingerprint, parsed.public_key, JSON.stringify(labels), now())
   const row = db.prepare('select * from ssh_keys where id = ?').get(Number(info.lastInsertRowid))
   send(res, 201, { ssh_key: sshKeyJson(row) })
 })
@@ -1731,6 +2328,23 @@ route('GET', '/v1/ssh_keys/:id', ({ res, params }) => {
   send(res, 200, { ssh_key: sshKeyJson(row) })
 })
 
+route('PUT', '/v1/ssh_keys/:id', ({ res, params, body }) => {
+  const row = db
+    .prepare('select * from ssh_keys where (id = ? or name = ?) and deleted_at is null')
+    .get(Number(params.id), params.id)
+  if (!row) throw new ApiError(404, 'not_found', 'ssh key not found')
+  const name = body.name === undefined ? row.name : sshKeyName(body.name)
+  if (body.name !== undefined) {
+    const duplicate = db
+      .prepare('select 1 from ssh_keys where lower(name) = lower(?) and deleted_at is null and id <> ?')
+      .get(name, row.id)
+    if (duplicate) throw new ApiError(409, 'uniqueness_error', 'an ssh key with this name already exists')
+  }
+  const labels = body.labels === undefined ? row.labels || '{}' : JSON.stringify(sshKeyLabels(body.labels))
+  db.prepare('update ssh_keys set name = ?, labels = ? where id = ?').run(name, labels, row.id)
+  send(res, 200, { ssh_key: sshKeyJson(db.prepare('select * from ssh_keys where id = ?').get(row.id)) })
+})
+
 route('DELETE', '/v1/ssh_keys/:id', ({ res, params }) => {
   const row = db
     .prepare('select * from ssh_keys where (id = ? or name = ?) and deleted_at is null')
@@ -1740,13 +2354,41 @@ route('DELETE', '/v1/ssh_keys/:id', ({ res, params }) => {
   send(res, 204, {})
 })
 
-route('GET', '/v1/servers', ({ res, url }) => {
+// A server's authorized SSH keys. Registering a key in the project does not by
+// itself authorize it on a machine; these endpoints enroll or revoke one key on
+// one server (and apply it to the running guest, so another server can connect
+// immediately). The console's server page is the UI for them.
+route('GET', '/v1/servers/:id/ssh_keys', ({ res, params, auth }) => {
+  const row = serverRow(params.id, auth)
+  send(res, 200, {
+    ssh_keys: attachedSshKeys(row),
+    ssh_public: Boolean(row.ssh_public),
+    ssh_port: row.ssh_port,
+    host: PUBLIC_IP,
+  })
+})
+
+route('POST', '/v1/servers/:id/ssh_keys', async ({ res, params, body, auth }) => {
+  serverRow(params.id, auth, 'operator')
+  const key = resolveServerKeyInput(body)
+  const result = await changeServerSshKey({ serverId: params.id, keyRow: key, action: 'attach', auth })
+  send(res, 200, result)
+})
+
+route('DELETE', '/v1/servers/:id/ssh_keys/:key', async ({ res, params, auth }) => {
+  serverRow(params.id, auth, 'operator')
+  const result = await changeServerSshKey({ serverId: params.id, action: 'detach', identifier: params.key, auth })
+  send(res, 200, result)
+})
+
+route('GET', '/v1/servers', ({ res, url, auth }) => {
   const rows = db.prepare('select * from servers where deleted_at is null order by id').all()
   const status = url.searchParams.getAll('status')
   const name = url.searchParams.get('name')
   const filterLabels = labelFilter(url)
   let filtered = rows.filter(
     (row) =>
+      serverReadable(auth, row) &&
       (!status.length || status.includes(row.status)) &&
       (!name || row.name === name) &&
       filterLabels(row)
@@ -1765,7 +2407,7 @@ route('GET', '/v1/servers', ({ res, url }) => {
   })
 })
 
-route('POST', '/v1/servers', async ({ res, body }) => {
+route('POST', '/v1/servers', async ({ res, body, auth }) => {
   const name = validateServerName(String(body.name || '').trim())
   // `app_source` points at a git repository that follows the
   // codx-cloud-engine-apps format. The app definition is resolved here and
@@ -1861,13 +2503,14 @@ route('POST', '/v1/servers', async ({ res, body }) => {
       const info = db
         .prepare(
           `insert into servers
-            (project_id, name, hostname, status, server_type_id, image_id, image_name, location_id, datacenter_id,
+            (project_id, owner_key_id, name, hostname, status, server_type_id, image_id, image_name, location_id, datacenter_id,
              cpus, memory, disk, http_port, ssh_port, root_password, labels, ssh_public, app_id, app_name,
              app_source, app_definition, app_env, created, updated)
-           values (?, ?, ?, 'initializing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           values (?, ?, ?, ?, 'initializing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           PROJECT_ID,
+          ownerKeyIdForCreate(auth),
           name,
           hostname,
           type.id,
@@ -1892,6 +2535,11 @@ route('POST', '/v1/servers', async ({ res, body }) => {
           at
         )
       const row = db.prepare('select * from servers where id = ?').get(Number(info.lastInsertRowid))
+      // Every server created through an API key is linked to that key. The
+      // operator can narrow the four permissions later from the server page.
+      if (auth && auth.kind === 'api_key') {
+        linkServerToApiKey(auth.id, row.id, { read: true, restart: true, shutdown: true, delete: true })
+      }
       return [row]
     })
     await engine.writeSeed({ ...server, root_password: rootPassword, user_data: userData }, sshKeys, access.managementPublicKey())
@@ -1908,7 +2556,7 @@ route('POST', '/v1/servers', async ({ res, body }) => {
   runAction(action.id, async (report) => {
     report(10)
     await engine.createOverlay(engine.baseImageFor(image.name), engine.diskPath(server.id), type.disk)
-    engine.writeMountConfig(server.id, [])
+    engine.writeMountConfig(server.id, [], [])
     report(35)
     if (!startAfterCreate) {
       setStatus(server.id, 'off')
@@ -1940,13 +2588,13 @@ route('POST', '/v1/servers', async ({ res, body }) => {
   send(res, 201, payload)
 })
 
-route('GET', '/v1/servers/:id', ({ res, params }) => {
-  const row = serverRow(params.id)
+route('GET', '/v1/servers/:id', ({ res, params, auth }) => {
+  const row = serverRow(params.id, auth)
   send(res, 200, { server: publicServerJson(row, { detail: true }) })
 })
 
-route('GET', '/v1/servers/:id/app', ({ res, params }) => {
-  const row = serverRow(params.id)
+route('GET', '/v1/servers/:id/app', ({ res, params, auth }) => {
+  const row = serverRow(params.id, auth)
   send(res, 200, {
     app: appDeployments.serverAppJson(row.id, { includeLog: true, includeHistory: true }),
     deployments: appDeployments.listDeployments(row.id).map((item) => appDeployments.deploymentJson(item)),
@@ -1956,8 +2604,8 @@ route('GET', '/v1/servers/:id/app', ({ res, params }) => {
 // The small status check for a server's app: no installer log or usage text,
 // just the state machine and the ready flag. Clients polling for an install
 // use this instead of downloading the retained log on every request.
-route('GET', '/v1/servers/:id/app/status', ({ res, params }) => {
-  const row = serverRow(params.id)
+route('GET', '/v1/servers/:id/app/status', ({ res, params, auth }) => {
+  const row = serverRow(params.id, auth)
   if (!row.app_id) throw new ApiError(404, 'not_found', 'server has no app')
   const deployment = appDeployments.latestDeployment(row.id)
   const status = deployment?.status || 'pending'
@@ -1972,8 +2620,8 @@ route('GET', '/v1/servers/:id/app/status', ({ res, params }) => {
   })
 })
 
-route('PUT', '/v1/servers/:id', ({ res, params, body }) => {
-  const row = serverRow(params.id)
+route('PUT', '/v1/servers/:id', ({ res, params, body, auth }) => {
+  const row = serverRow(params.id, auth, 'operator')
   let name = row.name
   if (body.name !== undefined) name = validateServerName(String(body.name).trim())
   const hostname = qualify(name)
@@ -1991,11 +2639,11 @@ route('PUT', '/v1/servers/:id', ({ res, params, body }) => {
     row.id
   )
   syncRoutes()
-  send(res, 200, { server: publicServerJson(serverRow(row.id), { detail: true }) })
+  send(res, 200, { server: publicServerJson(serverRow(row.id, auth), { detail: true }) })
 })
 
-route('DELETE', '/v1/servers/:id', ({ res, params }) => {
-  const row = serverRow(params.id)
+route('DELETE', '/v1/servers/:id', ({ res, params, auth }) => {
+  const row = serverRow(params.id, auth, 'delete')
   if (row.protection_delete) throw new ApiError(409, 'locked', 'server protection prevents deletion')
   assertFree('server', row.id)
   setStatus(row.id, 'deleting')
@@ -2010,6 +2658,7 @@ route('DELETE', '/v1/servers/:id', ({ res, params }) => {
       db.prepare('update volumes set server_id = null where id = ?').run(volume.id)
     }
     db.prepare('delete from share_mounts where server_id = ?').run(row.id)
+    db.prepare('delete from volume_mounts where server_id = ?').run(row.id)
     db.prepare('delete from server_routes where server_id = ?').run(row.id)
     db.prepare('delete from host_shares where server_id = ?').run(row.id)
     report(70)
@@ -2021,44 +2670,53 @@ route('DELETE', '/v1/servers/:id', ({ res, params }) => {
   send(res, 200, { action: actionJson(db.prepare('select * from actions where id = ?').get(action.id)) })
 })
 
-function serverAction(req, res, params, command, fn) {
-  const row = serverRow(params.id)
+const SERVER_ACTION_PERMISSIONS = {
+  start_server: 'restart',
+  stop_server: 'shutdown',
+  shutdown_server: 'shutdown',
+  reboot_server: 'restart',
+  power_cycle_server: 'restart',
+  reset_server: 'restart',
+}
+
+function serverAction(req, res, params, command, fn, auth = null) {
+  const row = serverRow(params.id, auth, SERVER_ACTION_PERMISSIONS[command] || 'operator')
   assertFree('server', row.id)
   const action = createAction(command, 'server', row.id)
   runAction(action.id, fn.bind(null, row))
   send(res, 201, { action: actionJson(db.prepare('select * from actions where id = ?').get(action.id)) })
 }
 
-route('POST', '/v1/servers/:id/actions/poweron', ({ req, res, params }) => {
+route('POST', '/v1/servers/:id/actions/poweron', ({ req, res, params, auth }) => {
   serverAction(req, res, params, 'start_server', async (row, report) => {
     report(20)
     setStatus(row.id, 'starting')
-    engine.writeMountConfig(row.id, mountsFor(row.id))
+    engine.writeMountConfig(row.id, mountsFor(row.id), volumeMountsFor(row.id))
     await engine.start(row, volumesFor(row.id), mountsFor(row.id), routesFor(row.id))
     const ready = await engine.waitSshBanner(row.ssh_port, '127.0.0.1', 90000)
     if (!ready) throw new ApiError(500, 'action_failed', 'the server did not become reachable in time')
     setStatus(row.id, 'running')
     appDeployments.resumeForServer(row.id)
     report(100)
-  })
+  }, auth)
 })
 
-route('POST', '/v1/servers/:id/actions/poweroff', ({ req, res, params }) => {
+route('POST', '/v1/servers/:id/actions/poweroff', ({ req, res, params, auth }) => {
   serverAction(req, res, params, 'stop_server', async (row, report) => {
     report(30)
     await engine.stop(row.id, 'poweroff')
     setStatus(row.id, 'off')
     report(100)
-  })
+  }, auth)
 })
 
-route('POST', '/v1/servers/:id/actions/shutdown', ({ req, res, params }) => {
+route('POST', '/v1/servers/:id/actions/shutdown', ({ req, res, params, auth }) => {
   serverAction(req, res, params, 'shutdown_server', async (row, report) => {
     report(30)
     await engine.stop(row.id, 'shutdown')
     setStatus(row.id, 'off')
     report(100)
-  })
+  }, auth)
 })
 
 // A reboot and a reset are the same QEMU operation, so they share one body:
@@ -2075,36 +2733,36 @@ async function resetGuest(row, report) {
   report(100)
 }
 
-route('POST', '/v1/servers/:id/actions/reboot', ({ req, res, params }) => {
-  serverAction(req, res, params, 'reboot_server', resetGuest)
+route('POST', '/v1/servers/:id/actions/reboot', ({ req, res, params, auth }) => {
+  serverAction(req, res, params, 'reboot_server', resetGuest, auth)
 })
 
 // A cold restart of the QEMU process itself: graceful shutdown, then a start
 // from the current launch arguments. Unlike a reboot it picks up changed host
 // settings (and re-creates a qemu-guest-agent socket that a running process
 // started without one never had).
-route('POST', '/v1/servers/:id/actions/power_cycle', ({ req, res, params }) => {
+route('POST', '/v1/servers/:id/actions/power_cycle', ({ req, res, params, auth }) => {
   serverAction(req, res, params, 'power_cycle_server', async (row, report) => {
     if (!engine.isRunning(row.id)) throw new ApiError(409, 'conflict', 'the server is not running')
     report(15)
     await engine.stop(row.id, 'shutdown')
     report(40)
     setStatus(row.id, 'starting')
-    engine.writeMountConfig(row.id, mountsFor(row.id))
+    engine.writeMountConfig(row.id, mountsFor(row.id), volumeMountsFor(row.id))
     await engine.start(row, volumesFor(row.id), mountsFor(row.id), routesFor(row.id))
     const ready = await engine.waitSshBanner(row.ssh_port, '127.0.0.1', 120000)
     if (!ready) throw new ApiError(500, 'action_failed', 'the server did not become reachable in time')
     setStatus(row.id, 'running')
     report(100)
-  })
+  }, auth)
 })
 
-route('POST', '/v1/servers/:id/actions/reset', ({ req, res, params }) => {
-  serverAction(req, res, params, 'reset_server', resetGuest)
+route('POST', '/v1/servers/:id/actions/reset', ({ req, res, params, auth }) => {
+  serverAction(req, res, params, 'reset_server', resetGuest, auth)
 })
 
-route('POST', '/v1/servers/:id/actions/rebuild', ({ res, params, body }) => {
-  const row = serverRow(params.id)
+route('POST', '/v1/servers/:id/actions/rebuild', ({ res, params, body, auth }) => {
+  const row = serverRow(params.id, auth, 'operator')
   if (row.protection_rebuild) throw new ApiError(409, 'locked', 'server protection prevents rebuild')
   const image = catalog.findImage(body.image || row.image_name)
   if (!image) throw new ApiError(400, 'invalid_input', 'unknown image')
@@ -2121,7 +2779,7 @@ route('POST', '/v1/servers/:id/actions/rebuild', ({ res, params, body }) => {
     // tenant keys and user-data) before the fresh overlay's first boot.
     await engine.refreshSeedApp(serverRow(row.id), access.managementPublicKey())
     report(60)
-    engine.writeMountConfig(row.id, mountsFor(row.id))
+    engine.writeMountConfig(row.id, mountsFor(row.id), volumeMountsFor(row.id))
     await engine.start(serverRow(row.id), volumesFor(row.id), mountsFor(row.id), routesFor(row.id))
     const ready = await engine.waitSshBanner(row.ssh_port, '127.0.0.1', 120000)
     if (!ready) throw new ApiError(500, 'action_failed', 'the rebuilt server did not become reachable')
@@ -2140,8 +2798,8 @@ route('POST', '/v1/servers/:id/actions/rebuild', ({ res, params, body }) => {
   send(res, 201, { action: actionJson(db.prepare('select * from actions where id = ?').get(action.id)) })
 })
 
-route('POST', '/v1/servers/:id/actions/change_protection', ({ res, params, body }) => {
-  const row = serverRow(params.id)
+route('POST', '/v1/servers/:id/actions/change_protection', ({ res, params, body, auth }) => {
+  const row = serverRow(params.id, auth, 'operator')
   const action = createAction('change_protection', 'server', row.id)
   const del = body.delete === true
   const rebuild = body.rebuild === true
@@ -2154,8 +2812,8 @@ route('POST', '/v1/servers/:id/actions/change_protection', ({ res, params, body 
   send(res, 201, { action: actionJson(db.prepare('select * from actions where id = ?').get(action.id)) })
 })
 
-route('POST', '/v1/servers/:id/actions/resize', ({ res, params, body }) => {
-  const row = serverRow(params.id)
+route('POST', '/v1/servers/:id/actions/resize', ({ res, params, body, auth }) => {
+  const row = serverRow(params.id, auth, 'operator')
   const target = templates.findServerType(body.server_type)
   if (!target) throw new ApiError(400, 'invalid_input', 'unknown server_type')
   if (!catalog.typeAvailable(target)) {
@@ -2227,7 +2885,7 @@ route('POST', '/v1/servers/:id/actions/resize', ({ res, params, body }) => {
       return
     }
     try {
-      engine.writeMountConfig(row.id, mountsFor(row.id))
+      engine.writeMountConfig(row.id, mountsFor(row.id), volumeMountsFor(row.id))
       const fresh = serverRow(row.id)
       await engine.start(fresh, volumesFor(row.id), mountsFor(row.id), routesFor(row.id))
       report(80)
@@ -2260,8 +2918,8 @@ route('POST', '/v1/servers/:id/actions/resize', ({ res, params, body }) => {
   send(res, 201, { action: actionJson(db.prepare('select * from actions where id = ?').get(action.id)) })
 })
 
-route('GET', '/v1/servers/:id/actions', ({ res, params, url }) => {
-  const row = serverRow(params.id)
+route('GET', '/v1/servers/:id/actions', ({ res, params, url, auth }) => {
+  const row = serverRow(params.id, auth)
   const rows = db.prepare('select * from actions where resource_type = ? and resource_id = ? order by id desc').all(
     'server',
     row.id
@@ -2270,8 +2928,8 @@ route('GET', '/v1/servers/:id/actions', ({ res, params, url }) => {
   send(res, 200, { actions: rows.slice((page - 1) * perPage, page * perPage).map(actionJson), meta })
 })
 
-route('GET', '/v1/servers/:id/metrics', ({ res, params, url }) => {
-  const row = serverRow(params.id)
+route('GET', '/v1/servers/:id/metrics', ({ res, params, url, auth }) => {
+  const row = serverRow(params.id, auth)
   const types = url.searchParams.getAll('type').flatMap((value) => String(value).split(',')).filter(Boolean)
   const payload = monitor.hetznerMetrics(row, {
     types: types.length ? types : ['cpu', 'disk', 'network'],
@@ -2289,17 +2947,19 @@ route('GET', '/v1/servers/:id/metrics', ({ res, params, url }) => {
   })
 })
 
-route('GET', '/v1/actions', ({ res, url }) => {
+route('GET', '/v1/actions', ({ res, url, auth }) => {
   const status = url.searchParams.getAll('status')
   const rows = db.prepare('select * from actions order by id desc').all()
-  const filtered = rows.filter((row) => !status.length || status.includes(row.status))
+  const filtered = rows.filter(
+    (row) => actionVisible(row, auth) && (!status.length || status.includes(row.status))
+  )
   const { page, perPage, meta } = pagination(url, filtered.length)
   send(res, 200, { actions: filtered.slice((page - 1) * perPage, page * perPage).map(actionJson), meta })
 })
 
-route('GET', '/v1/actions/:id', ({ res, params }) => {
+route('GET', '/v1/actions/:id', ({ res, params, auth }) => {
   const row = db.prepare('select * from actions where id = ?').get(Number(params.id))
-  if (!row) throw new ApiError(404, 'not_found', 'action not found')
+  if (!row || !actionVisible(row, auth)) throw new ApiError(404, 'not_found', 'action not found')
   send(res, 200, { action: actionJson(row) })
 })
 
@@ -2307,9 +2967,10 @@ route('GET', '/v1/actions/:id', ({ res, params }) => {
 // Volumes
 // ---------------------------------------------------------------------------
 
-route('GET', '/v1/volumes', ({ res, url }) => {
+route('GET', '/v1/volumes', ({ res, url, auth }) => {
   const rows = db.prepare('select * from volumes where deleted_at is null order by id').all()
-  const filtered = rows.filter(labelFilter(url))
+  const filterLabels = labelFilter(url)
+  const filtered = rows.filter((row) => ownedBy(auth, row) && filterLabels(row))
   const { page, perPage, meta } = pagination(url, filtered.length)
   send(res, 200, {
     volumes: filtered.slice((page - 1) * perPage, page * perPage).map(volumeJson),
@@ -2317,7 +2978,7 @@ route('GET', '/v1/volumes', ({ res, url }) => {
   })
 })
 
-route('POST', '/v1/volumes', ({ res, body }) => {
+route('POST', '/v1/volumes', ({ res, body, auth }) => {
   const name = String(body.name || '').trim()
   if (!NAME_RE.test(name)) throw new ApiError(400, 'invalid_input', 'name must be a valid hostname label')
   const size = Number(body.size)
@@ -2330,13 +2991,24 @@ route('POST', '/v1/volumes', ({ res, body }) => {
     throw new ApiError(409, 'uniqueness_error', 'a volume with this name already exists')
   }
   let server = null
-  if (body.server) server = parseServerId(body.server)
+  if (body.server) server = parseServerId(body.server, auth)
   const at = now()
   const info = db
     .prepare(
-      'insert into volumes (project_id, name, size, server_id, format, location_id, path, labels, created) values (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'insert into volumes (project_id, owner_key_id, name, size, server_id, format, location_id, path, labels, created) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    .run(PROJECT_ID, name, size, server?.id || null, body.format || null, location.id, '', JSON.stringify(body.labels || {}), at)
+    .run(
+      PROJECT_ID,
+      ownerKeyIdForCreate(auth),
+      name,
+      size,
+      server?.id || null,
+      body.format || null,
+      location.id,
+      '',
+      JSON.stringify(body.labels || {}),
+      at
+    )
   const id = Number(info.lastInsertRowid)
   const file = engine.volumePath(id)
   db.prepare('update volumes set path = ? where id = ?').run(file, id)
@@ -2360,29 +3032,29 @@ route('POST', '/v1/volumes', ({ res, body }) => {
   })
 })
 
-route('GET', '/v1/volumes/:id', ({ res, params }) => {
-  send(res, 200, { volume: volumeJson(volumeRow(params.id)) })
+route('GET', '/v1/volumes/:id', ({ res, params, auth }) => {
+  send(res, 200, { volume: volumeJson(volumeRow(params.id, auth)) })
 })
 
-route('DELETE', '/v1/volumes/:id', ({ res, params }) => {
-  const row = volumeRow(params.id)
+route('DELETE', '/v1/volumes/:id', ({ res, params, auth }) => {
+  const row = volumeRow(params.id, auth)
   if (row.server_id) throw new ApiError(409, 'conflict', 'volume is attached to a server')
   engine.removeVolumeFile(row.id)
   db.prepare('update volumes set deleted_at = ? where id = ?').run(now(), row.id)
   send(res, 204, {})
 })
 
-function volumeAction(res, params, command, fn) {
-  const row = volumeRow(params.id)
+function volumeAction(res, params, command, fn, auth = null) {
+  const row = volumeRow(params.id, auth)
   assertFree('volume', row.id)
   const action = createAction(command, 'volume', row.id)
   runAction(action.id, fn.bind(null, row))
   send(res, 201, { action: actionJson(db.prepare('select * from actions where id = ?').get(action.id)) })
 }
 
-route('POST', '/v1/volumes/:id/actions/attach', ({ res, params, body }) => {
-  const server = parseServerId(body.server)
-  const volume = volumeRow(params.id)
+route('POST', '/v1/volumes/:id/actions/attach', ({ res, params, body, auth }) => {
+  const server = parseServerId(body.server, auth)
+  const volume = volumeRow(params.id, auth)
   if (volume.server_id) throw new ApiError(409, 'conflict', 'volume is already attached')
   volumeAction(res, params, 'attach_volume', async (row, report) => {
     db.prepare('update volumes set server_id = ? where id = ?').run(server.id, row.id)
@@ -2391,12 +3063,15 @@ route('POST', '/v1/volumes/:id/actions/attach', ({ res, params, body }) => {
       await engine.attachVolume(server, { id: row.id, path: row.path })
     }
     report(100)
-  })
+  }, auth)
 })
 
-route('POST', '/v1/volumes/:id/actions/detach', ({ res, params }) => {
-  const volume = volumeRow(params.id)
+route('POST', '/v1/volumes/:id/actions/detach', ({ res, params, auth }) => {
+  const volume = volumeRow(params.id, auth)
   if (!volume.server_id) throw new ApiError(409, 'conflict', 'volume is not attached')
+  if (db.prepare('select 1 from volume_mounts where volume_id = ?').get(volume.id)) {
+    throw new ApiError(409, 'conflict', 'remove the volume folder mapping before detaching the volume')
+  }
   volumeAction(res, params, 'detach_volume', async (row, report) => {
     const server = db.prepare('select * from servers where id = ?').get(row.server_id)
     report(30)
@@ -2405,22 +3080,22 @@ route('POST', '/v1/volumes/:id/actions/detach', ({ res, params }) => {
     }
     db.prepare('update volumes set server_id = null where id = ?').run(row.id)
     report(100)
-  })
+  }, auth)
 })
 
-route('POST', '/v1/volumes/:id/actions/resize', ({ res, params, body }) => {
+route('POST', '/v1/volumes/:id/actions/resize', ({ res, params, body, auth }) => {
   const size = Number(body.size)
   if (!Number.isFinite(size) || size < 10 || size > 10240) {
     throw new ApiError(400, 'invalid_input', 'size must be between 10 and 10240 GB')
   }
-  const volume = volumeRow(params.id)
+  const volume = volumeRow(params.id, auth)
   if (size <= volume.size) throw new ApiError(400, 'invalid_input', 'volume can only grow')
   volumeAction(res, params, 'resize_volume', async (row, report) => {
     report(30)
     await engine.resizeDisk(row.path, size)
     db.prepare('update volumes set size = ? where id = ?').run(size, row.id)
     report(100)
-  })
+  }, auth)
 })
 
 // ---------------------------------------------------------------------------
@@ -2782,44 +3457,346 @@ route('GET', '/healthz', ({ res }) => {
 route('GET', '/login', ({ req, res, url }) => {
   const next = safeNext(url.searchParams.get('next'))
   sendCookies(res, [clearLegacyCookie(req)])
-  if (verifySession(req.headers.cookie)) {
-    res.writeHead(302, { Location: next })
+  const session = readSession(req.headers.cookie)
+  if (session) {
+    const target =
+      session.scope === 'full' && !adminAuth.adminNeedsSetup(session.account)
+        ? next
+        : session.scope === 'setup' || adminAuth.adminNeedsSetup(session.account)
+          ? '/setup'
+          : '/dashboard'
+    res.writeHead(302, { Location: target })
     res.end()
     return
   }
-  const message = url.searchParams.get('error') === '1' ? 'Invalid password.' : url.searchParams.get('expired') === '1' ? 'Session expired, sign in again.' : ''
-  const body = loginPage(message, next)
-  res.writeHead(200, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store',
-  })
-  res.end(body)
+  const message =
+    url.searchParams.get('error') === '1'
+      ? 'Invalid user, password, or 2FA code.'
+      : url.searchParams.get('reset') === '1'
+        ? 'Password reset. Sign in with your new password to finish setting up two-factor authentication.'
+        : url.searchParams.get('expired') === '1'
+          ? 'Session expired, sign in again.'
+          : ''
+  sendAuthHtml(res, 200, loginPage(message, next))
 })
 
 route('POST', '/login', ({ req, res, body }) => {
   const next = safeNext(body.next)
-  const ip = clientIp(req)
-  if (!loginAllowed(ip)) {
-    const message = loginPage('Too many attempts. Wait five minutes.', next)
-    res.writeHead(429, { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '300' })
-    res.end(message)
+  if (!sameOrigin(req)) {
+    sendAuthHtml(res, 403, loginPage('Cross-origin request rejected.', next))
     return
   }
-  if (!passwordOk(body.password)) {
+  const ip = clientIp(req)
+  if (!loginAllowed(ip)) {
+    sendAuthHtml(res, 429, loginPage('Too many attempts. Wait five minutes.', next), { 'Retry-After': '300' })
+    return
+  }
+  const loginName = String(body.username ?? '').trim()
+  const account = adminAuth.verifyAdminLogin(
+    ADMIN_EMAIL && loginName.toLowerCase() === ADMIN_EMAIL
+      ? adminAuth.getAdminAccount()?.username || loginName
+      : loginName,
+    body.password
+  )
+  if (!account) {
+    res.writeHead(302, { Location: `/login?error=1&next=${encodeURIComponent(next)}` })
+    res.end()
+    return
+  }
+  // The bootstrap credentials only get a setup session: the console stays
+  // closed until the password is changed and TOTP has been tested and saved.
+  if (adminAuth.adminNeedsSetup(account)) {
+    loginAttempts.delete(ip)
+    sendCookies(res, [sessionCookie(req, 'setup', account), clearLegacyCookie(req)])
+    res.writeHead(302, { Location: '/setup' })
+    res.end()
+    return
+  }
+  if (!verifyTotp(account.totp_secret, body.code)) {
     res.writeHead(302, { Location: `/login?error=1&next=${encodeURIComponent(next)}` })
     res.end()
     return
   }
   loginAttempts.delete(ip)
-  sendCookies(res, [sessionCookie(req), clearLegacyCookie(req)])
+  sendCookies(res, [sessionCookie(req, 'full', account), clearLegacyCookie(req)])
   res.writeHead(302, { Location: next })
+  res.end()
+})
+
+function setupSession(req) {
+  const session = readSession(req.headers.cookie)
+  if (!session || session.scope !== 'setup') return null
+  const account = adminAuth.getAdminAccount()
+  if (!account) return null
+  return { session, account }
+}
+
+function setupTotpPage(account, error = '') {
+  let current = account
+  if (!current.totp_secret) {
+    current = adminAuth.setPendingTotpSecret(generateTotpSecret())
+  }
+  const uri = otpauthUri({
+    issuer: PRODUCT_NAME,
+    account: current.username,
+    secret: current.totp_secret,
+  })
+  return setupPage({
+    step: 'totp',
+    account: current,
+    secret: current.totp_secret,
+    uri,
+    error,
+  })
+}
+
+route('GET', '/setup', ({ req, res }) => {
+  const context = setupSession(req)
+  if (!context) {
+    const session = readSession(req.headers.cookie)
+    if (session && session.scope === 'full' && !adminAuth.adminNeedsSetup(session.account)) {
+      res.writeHead(302, { Location: '/dashboard' })
+      res.end()
+      return
+    }
+    res.writeHead(302, { Location: '/login' })
+    res.end()
+    return
+  }
+  const { account } = context
+  if (!account.password_changed) {
+    sendAuthHtml(res, 200, setupPage({ step: 'password', account }))
+    return
+  }
+  if (!account.totp_enabled) {
+    sendAuthHtml(res, 200, setupTotpPage(account))
+    return
+  }
+  res.writeHead(302, { Location: '/dashboard' })
+  res.end()
+})
+
+route('POST', '/setup/password', ({ req, res, body }) => {
+  if (!sameOrigin(req)) {
+    sendAuthHtml(res, 403, loginPage('Cross-origin request rejected.'))
+    return
+  }
+  const context = setupSession(req)
+  if (!context) {
+    res.writeHead(302, { Location: '/login' })
+    res.end()
+    return
+  }
+  const { account } = context
+  if (account.password_changed) {
+    res.writeHead(302, { Location: '/setup' })
+    res.end()
+    return
+  }
+  const ip = clientIp(req)
+  if (!loginAllowed(ip)) {
+    sendAuthHtml(res, 429, setupPage({ step: 'password', account, error: 'Too many attempts. Wait five minutes.' }), {
+      'Retry-After': '300',
+    })
+    return
+  }
+  let error = ''
+  if (!adminAuth.verifyAdminPassword(body.current_password)) {
+    error = 'The current password is incorrect.'
+  } else if (String(body.new_password ?? '') === String(body.current_password ?? '')) {
+    error = 'Choose a password different from the bootstrap password.'
+  } else if (String(body.new_password ?? '') !== String(body.confirm_password ?? '')) {
+    error = 'The new password and confirmation do not match.'
+  } else {
+    try {
+      adminAuth.validateAdminPassword(body.new_password)
+    } catch (validationError) {
+      error = validationError.message
+    }
+  }
+  if (error) {
+    sendAuthHtml(res, 400, setupPage({ step: 'password', account, error }))
+    return
+  }
+  const updated = adminAuth.setAdminPassword(body.new_password)
+  loginAttempts.delete(ip)
+  // The password hash is part of the session key, so the old setup cookie is
+  // invalid. Issue a fresh setup session for the 2FA step.
+  sendCookies(res, [sessionCookie(req, 'setup', updated), clearLegacyCookie(req)])
+  res.writeHead(302, { Location: '/setup' })
+  res.end()
+})
+
+route('POST', '/setup/2fa', ({ req, res, body }) => {
+  if (!sameOrigin(req)) {
+    sendAuthHtml(res, 403, loginPage('Cross-origin request rejected.'))
+    return
+  }
+  const context = setupSession(req)
+  if (!context) {
+    res.writeHead(302, { Location: '/login' })
+    res.end()
+    return
+  }
+  const { account } = context
+  if (!account.password_changed) {
+    res.writeHead(302, { Location: '/setup' })
+    res.end()
+    return
+  }
+  if (account.totp_enabled) {
+    res.writeHead(302, { Location: '/login' })
+    res.end()
+    return
+  }
+  const ip = clientIp(req)
+  if (!loginAllowed(ip)) {
+    sendAuthHtml(res, 429, setupTotpPage(account, 'Too many attempts. Wait five minutes.'), {
+      'Retry-After': '300',
+    })
+    return
+  }
+  const current = account.totp_secret ? account : adminAuth.setPendingTotpSecret(generateTotpSecret())
+  if (!verifyTotp(current.totp_secret, body.code)) {
+    sendAuthHtml(
+      res,
+      400,
+      setupTotpPage(current, 'That code did not match. Enter the current 6-digit code from the authenticator app.')
+    )
+    return
+  }
+  const updated = adminAuth.enableAdminTotp()
+  loginAttempts.delete(ip)
+  sendCookies(res, [sessionCookie(req, 'full', updated), clearLegacyCookie(req)])
+  res.writeHead(302, { Location: '/dashboard' })
   res.end()
 })
 
 route('GET', '/logout', ({ req, res }) => {
   sendCookies(res, [clearSessionCookie(req), clearLegacyCookie(req)])
   res.writeHead(302, { Location: '/login' })
+  res.end()
+})
+
+route('GET', '/forgot-password', ({ req, res }) => {
+  sendCookies(res, [clearLegacyCookie(req)])
+  sendAuthHtml(res, 200, forgotPasswordPage())
+})
+
+route('POST', '/forgot-password', async ({ req, res, body }) => {
+  if (!sameOrigin(req)) {
+    sendAuthHtml(res, 403, forgotPasswordPage({ error: 'Cross-origin request rejected.' }))
+    return
+  }
+  const ip = clientIp(req)
+  if (!passwordResetRequestAllowed(ip)) {
+    sendAuthHtml(
+      res,
+      429,
+      forgotPasswordPage({ error: 'Too many reset requests. Wait a few minutes.' }),
+      { 'Retry-After': '900' }
+    )
+    return
+  }
+  if (!passwordResetAvailable()) {
+    sendAuthHtml(
+      res,
+      503,
+      forgotPasswordPage({
+        error: 'Password reset email is not configured on this server. Reset the password from the host with npm run admin:reset-password.',
+      })
+    )
+    return
+  }
+  const email = String(body.email ?? '').trim().toLowerCase()
+  const account = adminAuth.getAdminAccount()
+  const matches = Boolean(account && ADMIN_EMAIL && email === ADMIN_EMAIL)
+  if (matches && Date.now() - lastResetEmailAt >= 30_000) {
+    lastResetEmailAt = Date.now()
+    let created = null
+    try {
+      created = adminAuth.createAdminPasswordResetToken({ ip })
+      const resetUrl = `${PUBLIC_URL}/reset-password?token=${encodeURIComponent(created.token)}`
+      const minutes = Math.round(adminAuth.ADMIN_PASSWORD_RESET_TTL_MS / 60000)
+      await mail.sendMail({
+        to: ADMIN_EMAIL,
+        subject: `Reset your ${PRODUCT_NAME} admin password`,
+        text: `A password reset was requested for the ${PRODUCT_NAME} admin account "${account.username}".\n\nOpen this link within ${minutes} minutes:\n${resetUrl}\n\nIf you did not request this, ignore this message. The link is single-use and expires automatically.\n`,
+      })
+    } catch (error) {
+      if (created) adminAuth.deleteAdminPasswordResetToken(created.token)
+      lastResetEmailAt = 0
+      console.error('[auth] password-reset email failed:', error.message)
+      sendAuthHtml(
+        res,
+        502,
+        forgotPasswordPage({
+          error: 'The reset email could not be sent. Try again or reset the password from the host with npm run admin:reset-password.',
+        })
+      )
+      return
+    }
+  }
+  sendAuthHtml(
+    res,
+    200,
+    forgotPasswordPage({ message: 'If that address matches the admin account, a reset link has been sent.' })
+  )
+})
+
+route('GET', '/reset-password', ({ res, url }) => {
+  const token = String(url.searchParams.get('token') || '')
+  if (!token || !adminAuth.adminPasswordResetTokenValid(token)) {
+    sendAuthHtml(res, 400, resetPasswordPage({ error: 'This reset link is invalid or has expired.' }))
+    return
+  }
+  sendAuthHtml(res, 200, resetPasswordPage({ token }))
+})
+
+route('POST', '/reset-password', ({ req, res, body }) => {
+  const token = String(body.token || '')
+  if (!sameOrigin(req)) {
+    sendAuthHtml(res, 403, resetPasswordPage({ token, error: 'Cross-origin request rejected.' }))
+    return
+  }
+  const ip = clientIp(req)
+  if (!loginAllowed(ip)) {
+    sendAuthHtml(res, 429, resetPasswordPage({ token, error: 'Too many attempts. Wait five minutes.' }), {
+      'Retry-After': '300',
+    })
+    return
+  }
+  if (!adminAuth.adminPasswordResetTokenValid(token)) {
+    sendAuthHtml(res, 400, resetPasswordPage({ error: 'This reset link is invalid or has expired.' }))
+    return
+  }
+  let error = ''
+  if (String(body.new_password ?? '') !== String(body.confirm_password ?? '')) {
+    error = 'The new password and confirmation do not match.'
+  } else {
+    try {
+      adminAuth.validateAdminPassword(body.new_password)
+    } catch (validationError) {
+      error = validationError.message
+    }
+  }
+  if (error) {
+    sendAuthHtml(res, 400, resetPasswordPage({ token, error }))
+    return
+  }
+  let updated = null
+  try {
+    updated = adminAuth.resetAdminPasswordWithToken(token, body.new_password)
+  } catch {
+    updated = null
+  }
+  if (!updated) {
+    sendAuthHtml(res, 400, resetPasswordPage({ error: 'This reset link is invalid or has expired.' }))
+    return
+  }
+  loginAttempts.delete(ip)
+  sendCookies(res, [clearSessionCookie(req), clearLegacyCookie(req)])
+  res.writeHead(302, { Location: '/login?reset=1' })
   res.end()
 })
 
@@ -3336,20 +4313,42 @@ route('POST', '/admin/share-mounts', ({ res, body }) => {
     throw new ApiError(400, 'invalid_input', 'subpath resolves outside the share')
   }
   if (!statSync(resolved).isDirectory()) throw new ApiError(400, 'invalid_input', 'subpath must be a directory')
-  const mountPoint = validateMountPoint(body.mount_point)
+  const appFolders = appFoldersFor(server)
+  const folderRef = String(body.app_folder ?? body.folder ?? '').trim()
+  let folder = folderRef ? findAppFolder(server, folderRef) : null
+  if (folderRef && !folder) {
+    throw new ApiError(400, 'invalid_input', `unknown app folder: ${folderRef}; use one from the server app definition`)
+  }
+  let mountPoint
+  if (folder) {
+    mountPoint = folder.path
+    if (body.mount_point !== undefined && String(body.mount_point).trim() !== '') {
+      const requested = validateMountPoint(body.mount_point, { appFolders })
+      if (requested !== folder.path) {
+        throw new ApiError(400, 'invalid_input', `mount_point must be the app folder path ${folder.path}`)
+      }
+    }
+  } else {
+    mountPoint = validateMountPoint(body.mount_point, { appFolders })
+    folder = appFolders.find((item) => item.path === mountPoint) || null
+  }
+  const appFolder = folder?.id || ''
+  if (db.prepare('select 1 from volume_mounts where server_id = ? and mount_point = ?').get(server.id, mountPoint)) {
+    throw new ApiError(409, 'uniqueness_error', 'this server already has a volume mapped at that mount point')
+  }
   const tag = String(body.tag || defaultMountTag(share, subpath)).trim().toLowerCase()
   if (!/^[a-z0-9][a-z0-9_.-]{0,31}$/.test(tag) || tag === 'cjconfig') {
     throw new ApiError(400, 'invalid_input', 'mount tag must match [a-z0-9][a-z0-9_.-]{0,31} and not be cjconfig')
   }
-  const readonly = body.readonly === false ? 0 : 1
+  const readonly = body.readonly === undefined ? (appFolder ? 0 : 1) : !(body.readonly === false)
   let info
   try {
     info = db
       .prepare(
-        `insert into share_mounts (server_id, share_id, subpath, mount_point, readonly, mount_tag, created)
-         values (?, ?, ?, ?, ?, ?, ?)`
+        `insert into share_mounts (server_id, share_id, subpath, mount_point, readonly, mount_tag, app_folder, created)
+         values (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(server.id, share.id, subpath, mountPoint, readonly, tag, now())
+      .run(server.id, share.id, subpath, mountPoint, readonly ? 1 : 0, tag, appFolder, now())
   } catch (error) {
     throw new ApiError(409, 'uniqueness_error', 'this server already has that mount point or tag')
   }
@@ -3376,6 +4375,100 @@ route('DELETE', '/admin/share-mounts/:id', ({ res, params }) => {
   }
   const wasRunning = engine.isRunning(server.id)
   const action = restartForMounts(server, 'remove_share_mount', { mount: mount.id, restart: wasRunning })
+  send(res, 200, {
+    action: actionJson(db.prepare('select * from actions where id = ?').get(action.id)),
+    restart_required: !wasRunning,
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Volume folder maps: attach an attached block volume to an app folder
+// ---------------------------------------------------------------------------
+
+route('GET', '/admin/volume-mounts', ({ res, url }) => {
+  const serverFilter = url.searchParams.get('server')
+  let rows = db.prepare('select * from volume_mounts order by id').all()
+  if (serverFilter) rows = rows.filter((row) => String(row.server_id) === String(serverFilter))
+  send(res, 200, { volume_mounts: rows.map(volumeMountJson), meta: { pagination: null } })
+})
+
+route('POST', '/admin/volume-mounts', ({ res, body }) => {
+  const server = parseServerId(body.server)
+  if (server.status === 'deleting') throw new ApiError(409, 'conflict', 'server is being deleted')
+  assertFree('server', server.id)
+  const volumeRef = String(body.volume ?? body.volume_id ?? '').trim()
+  const volume = db
+    .prepare('select * from volumes where (id = ? or lower(name) = lower(?)) and deleted_at is null')
+    .get(Number(volumeRef) || 0, volumeRef)
+  if (!volume) throw new ApiError(400, 'invalid_input', 'unknown volume')
+  if (Number(volume.server_id) !== Number(server.id)) {
+    throw new ApiError(409, 'conflict', 'attach the volume to that server before mapping it to an app folder')
+  }
+  const appFolders = appFoldersFor(server)
+  const folderRef = String(body.app_folder ?? body.folder ?? '').trim()
+  let folder = folderRef ? findAppFolder(server, folderRef) : null
+  if (folderRef && !folder) {
+    throw new ApiError(400, 'invalid_input', `unknown app folder: ${folderRef}; use one from the server app definition`)
+  }
+  let mountPoint
+  if (folder) {
+    mountPoint = folder.path
+    if (body.mount_point !== undefined && String(body.mount_point).trim() !== '') {
+      const requested = validateMountPoint(body.mount_point, { appFolders })
+      if (requested !== folder.path) {
+        throw new ApiError(400, 'invalid_input', `mount_point must be the app folder path ${folder.path}`)
+      }
+    }
+  } else {
+    mountPoint = validateMountPoint(body.mount_point, { appFolders })
+    folder = appFolders.find((item) => item.path === mountPoint) || null
+  }
+  const appFolder = folder?.id || ''
+  if (db.prepare('select 1 from share_mounts where server_id = ? and mount_point = ?').get(server.id, mountPoint)) {
+    throw new ApiError(409, 'uniqueness_error', 'this server already has a share mapped at that mount point')
+  }
+  if (db.prepare('select 1 from volume_mounts where server_id = ? and mount_point = ?').get(server.id, mountPoint)) {
+    throw new ApiError(409, 'uniqueness_error', 'this server already has a volume mapped at that mount point')
+  }
+  if (db.prepare('select 1 from volume_mounts where volume_id = ?').get(volume.id)) {
+    throw new ApiError(409, 'uniqueness_error', 'this volume is already mapped to a folder')
+  }
+  const readonly = body.readonly === true || body.readonly === 'true'
+  let info
+  try {
+    info = db
+      .prepare(
+        `insert into volume_mounts (server_id, volume_id, app_folder, mount_point, readonly, created)
+         values (?, ?, ?, ?, ?, ?)`
+      )
+      .run(server.id, volume.id, appFolder, mountPoint, readonly ? 1 : 0, now())
+  } catch (error) {
+    throw new ApiError(409, 'uniqueness_error', 'this volume or mount point is already mapped')
+  }
+  const mount = db.prepare('select * from volume_mounts where id = ?').get(Number(info.lastInsertRowid))
+  const wasRunning = engine.isRunning(server.id)
+  const action = restartForMounts(server, 'add_volume_mount', { mount: mount.id, restart: wasRunning })
+  const full = volumeMountsFor(server.id).find((row) => row.id === mount.id) || mount
+  send(res, 201, {
+    volume_mount: volumeMountJson(full),
+    action: actionJson(db.prepare('select * from actions where id = ?').get(action.id)),
+    restart_required: !wasRunning,
+  })
+})
+
+route('DELETE', '/admin/volume-mounts/:id', ({ res, params }) => {
+  const mount = db.prepare('select * from volume_mounts where id = ?').get(Number(params.id))
+  if (!mount) throw new ApiError(404, 'not_found', 'volume mount not found')
+  const server = db.prepare('select * from servers where id = ?').get(mount.server_id)
+  assertFree('server', mount.server_id)
+  db.prepare('delete from volume_mounts where id = ?').run(mount.id)
+  if (!server) {
+    res.writeHead(204)
+    res.end()
+    return
+  }
+  const wasRunning = engine.isRunning(server.id)
+  const action = restartForMounts(server, 'remove_volume_mount', { mount: mount.id, restart: wasRunning })
   send(res, 200, {
     action: actionJson(db.prepare('select * from actions where id = ?').get(action.id)),
     restart_required: !wasRunning,
@@ -3478,6 +4571,32 @@ route('POST', '/admin/servers/:id/root-password', async ({ res, params, body }) 
   } finally {
     passwordResets.delete(row.id)
   }
+})
+
+route('GET', '/admin/servers/:id/ssh-keys', ({ res, params }) => {
+  const row = serverRow(params.id)
+  send(res, 200, {
+    ssh_keys: attachedSshKeys(row),
+    ssh_public: Boolean(row.ssh_public),
+    ssh_port: row.ssh_port,
+    host: PUBLIC_IP,
+    registered: db
+      .prepare('select * from ssh_keys where deleted_at is null order by id')
+      .all()
+      .map(sshKeyJson),
+  })
+})
+
+route('POST', '/admin/servers/:id/ssh-keys', async ({ res, params, body }) => {
+  serverRow(params.id)
+  const key = resolveServerKeyInput(body)
+  const result = await changeServerSshKey({ serverId: params.id, keyRow: key, action: 'attach' })
+  send(res, 200, result)
+})
+
+route('DELETE', '/admin/servers/:id/ssh-keys/:key', async ({ res, params }) => {
+  const result = await changeServerSshKey({ serverId: params.id, action: 'detach', identifier: params.key })
+  send(res, 200, result)
 })
 
 route('POST', '/admin/routes', ({ res, body }) => {
@@ -3588,6 +4707,88 @@ route('DELETE', '/admin/routes/:id', ({ res, params }) => {
 })
 
 // ---------------------------------------------------------------------------
+// Tenant custom hostnames (the website's "custom domain" on an app)
+//
+// A project token can attach a hostname to one of its servers without the
+// admin session. The surface is deliberately narrow: a custom domain is always
+// Host(<hostname>) -> the server's guest :80, at the root path, so it never
+// allocates a new host port or restarts the machine. Hostnames under the
+// engine's own edge zone (and the admin cookie domain) are refused: those
+// aliases belong to the platform, not to one tenant.
+// ---------------------------------------------------------------------------
+
+function customRouteHostname(value) {
+  const hostname = validateRouteHostname(String(value || '').trim().replace(/\.$/, ''))
+  assertTenantHostname(hostname)
+  if (!hostname.includes('.') || isIP(hostname)) {
+    throw new ApiError(400, 'invalid_input', 'hostname must be a fully qualified DNS name')
+  }
+  if (hostWithinDomain(hostname, EDGE_ZONE)) {
+    throw new ApiError(400, 'invalid_input', 'that hostname is inside the workspace zone; use a domain you own')
+  }
+  return hostname
+}
+
+route('GET', '/v1/servers/:id/routes', ({ res, params, auth }) => {
+  const server = serverRow(params.id, auth)
+  const rows = db
+    .prepare('select * from server_routes where server_id = ? order by id')
+    .all(server.id)
+  send(res, 200, { routes: rows.map(routeJson), meta: { pagination: null } })
+})
+
+route('POST', '/v1/servers/:id/routes', ({ res, params, body, auth }) => {
+  const server = serverRow(params.id, auth, 'operator')
+  const hostname = customRouteHostname(body.hostname)
+  const existing = db
+    .prepare('select * from server_routes where hostname = ? and path_prefix = ?')
+    .get(hostname, '/')
+  if (existing) {
+    // A retried request for the same server is the same route, not a conflict.
+    // That makes the website's create call safe to repeat after a timeout.
+    if (Number(existing.server_id) === Number(server.id) && Number(existing.target_port) === 80) {
+      send(res, 200, { route: routeJson(existing), created: false, restart_required: false })
+      return
+    }
+    throw new ApiError(409, 'uniqueness_error', 'a route with this hostname and path already exists')
+  }
+  const automatic = db
+    .prepare('select 1 from servers where hostname = ? and deleted_at is null')
+    .get(hostname)
+  if (automatic) {
+    throw new ApiError(409, 'uniqueness_error', 'this hostname is already the address of a server')
+  }
+  const hostPort = allocateRouteHostPort(server, 80)
+  const info = db
+    .prepare(
+      `insert into server_routes (server_id, hostname, path_prefix, target_port, host_port, priority, enabled, created, updated)
+       values (?, ?, '/', 80, ?, 1000, 1, ?, ?)`
+    )
+    .run(server.id, hostname, hostPort, now(), now())
+  const route = db.prepare('select * from server_routes where id = ?').get(Number(info.lastInsertRowid))
+  syncRoutes()
+  send(res, 201, { route: routeJson(route), created: true, restart_required: false })
+})
+
+route('DELETE', '/v1/servers/:id/routes/:routeId', ({ res, params, auth }) => {
+  const server = serverRow(params.id, auth, 'operator')
+  const route = db
+    .prepare('select * from server_routes where id = ? and server_id = ?')
+    .get(Number(params.routeId) || 0, server.id)
+  if (!route) throw new ApiError(404, 'not_found', 'route not found')
+  db.prepare('delete from server_routes where id = ?').run(route.id)
+  syncRoutes()
+  const needsRestart = Number(route.target_port) !== 80 && engine.isRunning(server.id)
+  const action = needsRestart ? restartForRoutes(server, 'delete_route', { route: route.id }) : null
+  send(res, 200, {
+    deleted: true,
+    route: routeJson(route),
+    action: action ? actionJson(db.prepare('select * from actions where id = ?').get(action.id)) : null,
+    restart_required: needsRestart,
+  })
+})
+
+// ---------------------------------------------------------------------------
 // API keys (service credentials)
 //
 // The session cookie stays the operator's credential: a browser session can
@@ -3649,6 +4850,188 @@ route('DELETE', '/admin/api-keys/:id', ({ req, res, params }) => {
   send(res, 200, { api_key: apiKeyJson(row) })
 })
 
+// ---------------------------------------------------------------------------
+// API key ↔ server links
+//
+// A server link is the whole authorization boundary for a user-role key: the
+// key reaches the server only while the link exists, and each operation is
+// gated separately. Linking is an operator action (session only), never
+// something a key can do for itself. Admin-role keys remain operator
+// credentials and ignore links.
+// ---------------------------------------------------------------------------
+
+function requireSession(req, message) {
+  if (!verifySession(req.headers.cookie)) throw new ApiError(403, 'forbidden', message)
+}
+
+function linkServerById(id) {
+  const value = String(id ?? '').trim()
+  const numeric = Number(value)
+  const row = db
+    .prepare(
+      `select * from servers
+        where deleted_at is null and (id = ? or lower(name) = lower(?))
+        order by case when id = ? then 0 else 1 end
+        limit 1`
+    )
+    .get(Number.isFinite(numeric) ? numeric : 0, value, Number.isFinite(numeric) ? numeric : 0)
+  if (!row) throw new ApiError(404, 'not_found', 'server not found')
+  return row
+}
+
+function linkApiKeyByReference(reference) {
+  const value = String(reference ?? '').trim()
+  const numeric = Number(value)
+  const row = db
+    .prepare(
+      `select * from api_keys
+        where project_id = ? and (id = ? or lower(name) = lower(?))
+        order by case when id = ? then 0 when revoked_at is null then 1 else 2 end, id desc
+        limit 1`
+    )
+    .get(PROJECT_ID, Number.isFinite(numeric) ? numeric : 0, value, Number.isFinite(numeric) ? numeric : 0)
+  if (!row) throw new ApiError(404, 'not_found', 'api key not found')
+  return row
+}
+
+function permissionInput(body) {
+  let source = body.permissions
+  if (source === undefined) {
+    const flat = ['read', 'restart', 'shutdown', 'delete'].some((name) => body[name] !== undefined)
+    if (flat) source = body
+  }
+  if (source === undefined) return null
+  const truthy = (value) => value === true || value === 1 || value === '1' || value === 'true' || value === 'on'
+  if (Array.isArray(source)) {
+    const wanted = new Set(source.map((name) => String(name).toLowerCase()))
+    return {
+      read: wanted.has('read'),
+      restart: wanted.has('restart'),
+      shutdown: wanted.has('shutdown'),
+      delete: wanted.has('delete'),
+    }
+  }
+  if (!source || typeof source !== 'object') {
+    throw new ApiError(400, 'invalid_input', 'permissions must be an object or an array')
+  }
+  return {
+    read: truthy(source.read ?? source.can_read),
+    restart: truthy(source.restart ?? source.can_restart),
+    shutdown: truthy(source.shutdown ?? source.can_shutdown),
+    delete: truthy(source.delete ?? source.can_delete),
+  }
+}
+
+function linkJsonForServer(row) {
+  const key = db.prepare('select * from api_keys where id = ?').get(row.api_key_id)
+  if (!key) return null
+  return {
+    ...apiKeyJson(key),
+    permissions: {
+      read: Boolean(row.can_read),
+      restart: Boolean(row.can_restart),
+      shutdown: Boolean(row.can_shutdown),
+      delete: Boolean(row.can_delete),
+    },
+  }
+}
+
+function serverLinksForApiKey(apiKeyId) {
+  return db
+    .prepare(
+      `select l.*, s.name, s.hostname, s.status
+         from api_key_servers l
+         join servers s on s.id = l.server_id and s.deleted_at is null
+        where l.api_key_id = ?
+        order by s.id`
+    )
+    .all(Number(apiKeyId))
+}
+
+function saveServerApiKeyLink({ req, res, body, server, apiKey, statusOnCreate = 201 }) {
+  requireSession(req, 'API keys can only be linked to servers from an admin browser session')
+  if (apiKey.revoked_at) throw new ApiError(409, 'conflict', 'a revoked API key cannot be linked')
+  const permissions = permissionInput(body) || { read: true, restart: false, shutdown: false, delete: false }
+  // A read-only key can never mutate, whatever a link says. Keep the stored
+  // grant honest so the console does not advertise operations the scope blocks.
+  if (apiKey.scope === 'read') permissions.restart = permissions.shutdown = permissions.delete = false
+  const existing = db
+    .prepare('select 1 from api_key_servers where api_key_id = ? and server_id = ?')
+    .get(apiKey.id, server.id)
+  linkServerToApiKey(apiKey.id, server.id, permissions)
+  send(res, existing ? 200 : statusOnCreate, {
+    api_key: apiKeyJson(apiKey),
+    server: { id: server.id, name: server.name, hostname: server.hostname },
+    permissions,
+  })
+}
+
+route('GET', '/admin/servers/:id/api-keys', ({ res, params }) => {
+  const server = linkServerById(params.id)
+  const rows = db
+    .prepare('select * from api_key_servers where server_id = ? order by api_key_id')
+    .all(server.id)
+  send(res, 200, {
+    server: { id: server.id, name: server.name, hostname: server.hostname },
+    api_keys: rows.map(linkJsonForServer).filter(Boolean),
+  })
+})
+
+route('POST', '/admin/servers/:id/api-keys', ({ req, res, body, params }) => {
+  const server = linkServerById(params.id)
+  const reference = body.api_key_id ?? body.key_id ?? body.api_key ?? body.key
+  if (reference === undefined || reference === null || String(reference).trim() === '') {
+    throw new ApiError(400, 'invalid_input', 'api_key_id is required')
+  }
+  const apiKey = linkApiKeyByReference(reference)
+  saveServerApiKeyLink({ req, res, body, server, apiKey })
+})
+
+route('PUT', '/admin/servers/:id/api-keys/:keyId', ({ req, res, body, params }) => {
+  const server = linkServerById(params.id)
+  const apiKey = linkApiKeyByReference(params.keyId)
+  saveServerApiKeyLink({ req, res, body, server, apiKey, statusOnCreate: 200 })
+})
+
+route('DELETE', '/admin/servers/:id/api-keys/:keyId', ({ req, res, params }) => {
+  requireSession(req, 'API keys can only be unlinked from servers from an admin browser session')
+  const server = linkServerById(params.id)
+  const apiKey = linkApiKeyByReference(params.keyId)
+  const changes = unlinkServerFromApiKey(apiKey.id, server.id)
+  if (!changes) throw new ApiError(404, 'not_found', 'api key is not linked to this server')
+  send(res, 200, { deleted: true, server_id: server.id, api_key_id: apiKey.id })
+})
+
+route('GET', '/admin/api-keys/:id/servers', ({ res, params }) => {
+  const apiKey = linkApiKeyByReference(params.id)
+  send(res, 200, { api_key: apiKeyJson(apiKey), servers: serverLinksForApiKey(apiKey.id).map(serverLinkJson) })
+})
+
+route('POST', '/admin/api-keys/:id/servers', ({ req, res, body, params }) => {
+  const apiKey = linkApiKeyByReference(params.id)
+  const reference = body.server_id ?? body.server ?? body.serverId
+  if (reference === undefined || reference === null || String(reference).trim() === '') {
+    throw new ApiError(400, 'invalid_input', 'server_id is required')
+  }
+  const server = linkServerById(reference)
+  saveServerApiKeyLink({ req, res, body, server, apiKey })
+})
+
+route('PUT', '/admin/api-keys/:id/servers/:serverId', ({ req, res, body, params }) => {
+  const apiKey = linkApiKeyByReference(params.id)
+  const server = linkServerById(params.serverId)
+  saveServerApiKeyLink({ req, res, body, server, apiKey, statusOnCreate: 200 })
+})
+
+route('DELETE', '/admin/api-keys/:id/servers/:serverId', ({ req, res, params }) => {
+  requireSession(req, 'API keys can only be unlinked from servers from an admin browser session')
+  const apiKey = linkApiKeyByReference(params.id)
+  const server = linkServerById(params.serverId)
+  const changes = unlinkServerFromApiKey(apiKey.id, server.id)
+  if (!changes) throw new ApiError(404, 'not_found', 'api key is not linked to this server')
+  send(res, 200, { deleted: true, server_id: server.id, api_key_id: apiKey.id })
+})
+
 route('GET', '/admin/verify', ({ req, res }) => {
   // Traefik forwardAuth: 200 lets the request through, 401 is the login wall.
   if (!verifySession(req.headers.cookie)) {
@@ -3657,6 +5040,31 @@ route('GET', '/admin/verify', ({ req, res }) => {
   }
   send(res, 200, { ok: true })
 })
+
+// Model Context Protocol: a stateless Streamable HTTP endpoint for DSH and
+// other MCP clients. The bearer token is the same credential the public API
+// accepts; tools call that API with it.
+route('POST', '/api/mcp', async ({ req, res, body, auth }) => {
+  const answer = await handleMcpPayload(body, {
+    auth,
+    version: VERSION,
+    callApi: (request) => callLocalApi(request, req.headers.authorization),
+  })
+  if (answer.body === null) {
+    res.writeHead(202)
+    res.end()
+    return
+  }
+  send(res, answer.status, answer.body)
+})
+
+// No server-initiated SSE stream and no sessions: 405 tells the client so.
+for (const method of ['GET', 'DELETE']) {
+  route(method, '/api/mcp', ({ res }) => {
+    res.writeHead(405, { Allow: 'POST' })
+    res.end()
+  })
+}
 
 route('GET', '/', ({ res }) => {
   res.writeHead(302, { Location: '/dashboard' })
@@ -3674,9 +5082,13 @@ route('GET', '/v1/meta', ({ res }) => {
     host: HOST,
     dashboard: `https://${HOST}/dashboard`,
     traefik_dashboard: TRAEFIK_DASHBOARD_URL,
+    mcp: `https://${HOST}/api/mcp`,
     auth: {
       schemes: ['bearer'],
       scopes: ['read', 'write'],
+      roles: ['user', 'admin'],
+      ownership:
+        'user-role API keys see only servers and volumes they created; the installation token and admin-role keys see all',
       api_keys: `https://${HOST}/dashboard/api-keys`,
     },
     docs: `https://${HOST}/docs`,
@@ -3706,13 +5118,44 @@ route('GET', '/v1/meta', ({ res }) => {
 // ---------------------------------------------------------------------------
 
 function sameOrigin(req) {
+  // Fetch Metadata is set by the browser itself and is the most reliable
+  // signal when an edge/proxy does not pass Host/Origin through unchanged.
+  // Cross-site form posts report "cross-site", never "same-origin".
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase()
+  if (fetchSite === 'same-origin' || fetchSite === 'none') return true
   const origin = req.headers.origin
   if (!origin) return true
+  let parsed
   try {
-    return new URL(origin).host === (req.headers.host || '')
+    parsed = new URL(origin)
   } catch {
     return false
   }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return false
+  const originHost = parsed.host.toLowerCase().replace(/\.$/, '')
+  const candidates = [req.headers.host, req.headers['x-forwarded-host'], HOST]
+  for (const value of candidates) {
+    const raw = String(value || '').split(',')[0].trim()
+    if (!raw) continue
+    try {
+      const candidate = new URL(`${parsed.protocol}//${raw}`)
+      if (candidate.host.toLowerCase().replace(/\.$/, '') === originHost) return true
+    } catch {}
+    if (raw.toLowerCase().replace(/\.$/, '') === originHost) return true
+  }
+  // The admin surface is pinned to CJ_CLOUD_HOST. Accept its origin even if
+  // an edge/proxy did not forward the browser's Host header verbatim.
+  if (parsed.hostname.toLowerCase().replace(/\.$/, '') === HOST.toLowerCase()) return true
+  console.warn(
+    '[security] cross-origin admin request rejected:',
+    JSON.stringify({
+      origin,
+      host: req.headers.host || '',
+      forwardedHost: req.headers['x-forwarded-host'] || '',
+      configuredHost: HOST,
+    })
+  )
+  return false
 }
 
 function adminIdentity(req) {
@@ -3793,12 +5236,21 @@ async function handle(req, res) {
     return
   }
 
+  let auth = null
+  if (url.pathname === '/api/mcp') {
+    auth = authenticateRequest(req.headers.authorization)
+    if (!auth) {
+      fail(res, 401, 'unauthorized', 'unable to authenticate')
+      return
+    }
+  }
+
   if (
     url.pathname.startsWith('/v1/') &&
     url.pathname !== '/v1/meta' &&
     !url.pathname.startsWith('/v1/public/')
   ) {
-    const auth = authenticateRequest(req.headers.authorization)
+    auth = authenticateRequest(req.headers.authorization)
     if (!auth) {
       fail(res, 401, 'unauthorized', 'unable to authenticate')
       return
@@ -3817,7 +5269,7 @@ async function handle(req, res) {
     entry.keys.forEach((key, index) => {
       params[key] = decodeURIComponent(match[index + 1])
     })
-    await entry.handler({ req, res, params, url, body })
+    await entry.handler({ req, res, params, url, body, auth })
     return
   }
 

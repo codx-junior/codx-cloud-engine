@@ -8,7 +8,9 @@
     "start": "node server.mjs",
     "test": "node --test test/*.test.mjs",
     "smoke": "bash deploy/smoke.sh",
-    "geoip:update": "node scripts/geoip-update.mjs"
+    "geoip:update": "node scripts/geoip-update.mjs",
+    "gmail:auth": "node scripts/gmail-auth.mjs",
+    "admin:reset-password": "node scripts/admin-reset-password.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",

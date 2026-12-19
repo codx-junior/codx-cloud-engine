@@ -80,12 +80,12 @@ review at any time. See [apps.md](apps.md).
 - `management_key` — the platform SSH private key (mode `0600`);
 - `geoip/` — the DB-IP Lite country database.
 
-The database uses integer IDs, an actions table with `running`/`success`/`error` states, and an API-key table that stores hashes and prefixes only. Secret fields are not displayed in list responses.
+The database uses integer IDs, an actions table with `running`/`success`/`error` states, and an API-key table that stores hashes and prefixes only. Secret fields are not displayed in list responses. The `admin_account` table stores the admin username, salted scrypt password hash, TOTP secret/state and a bootstrap fingerprint of the `.env` pair.
 
 ## Authentication
 
 - **Project/API keys:** opaque bearer tokens. The installation token and named keys are stored as SHA-256 hashes. Named keys have `read`/`write` scope and `user`/`admin` role; admin keys can call operator endpoints, but still cannot mint or revoke keys.
-- **Admin:** password login sets a signed HttpOnly cookie. The signing key is derived from `CJ_SESSION_SECRET` and the current `CJ_ADMIN_PASSWORD`, so changing either invalidates sessions. The cookie is scoped to an admin-only domain; tenant hostnames must stay outside it.
+- **Admin:** username, password and TOTP 2FA. The `.env` pair only bootstraps the first sign-in: that session can reach the password-change and QR 2FA enrollment pages, not the dashboard or admin API, until both are completed. Sessions are signed HttpOnly cookies keyed from `CJ_SESSION_SECRET` and the stored password hash/TOTP state; changing the session secret, changing the password or resetting the `.env` pair invalidates sessions. The cookie is scoped to an admin-only domain; tenant hostnames must stay outside it.
 - **Browser terminal:** authenticated by the admin session cookie and an Origin check. It cannot be opened with an API key. The server then authenticates to the guest with an operator-supplied key, the platform management key, or a legacy stored password.
 
 ## Edge generation
@@ -102,7 +102,7 @@ The file is rewritten atomically. The guard service is a small deny listener on 
 ## Operational boundaries
 
 - The control plane is one process and one SQLite database; a host failure takes the API, edge and local guests with it.
-- The project token and an admin key have control of the whole host. The engine does not implement per-tenant ownership or authorization.
+- The project token and an admin key have control of the whole host. User-role keys are limited to the servers linked to them and the read, restart, shutdown and delete permissions granted on each link; the engine does not implement per-tenant quotas, private networks or billing.
 - There is no snapshot, backup, live migration or automatic failover implementation in this repository.
 - QEMU, the host kernel and Traefik remain the security boundary for guest isolation and public ingress and must be patched by the operator.
 - The browser console is an operator tool. It is not a tenant portal.

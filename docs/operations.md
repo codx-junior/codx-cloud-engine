@@ -72,7 +72,8 @@ The engine's default bind address is a Docker bridge address. If Traefik runs in
 The installer:
 
 - installs QEMU packages and verifies downloaded base images against the vendor checksum manifest;
-- generates `CJ_ADMIN_PASSWORD`, `CJ_SESSION_SECRET` and `CJ_TRAFFIC_SALT` when absent;
+- sets `CJ_ADMIN_USER` (default `admin`) and generates `CJ_ADMIN_PASSWORD`,
+  `CJ_SESSION_SECRET` and `CJ_TRAFFIC_SALT` when absent;
 - runs `npm ci` from the committed lockfile;
 - downloads the DB-IP Lite database;
 - writes a systemd unit using the current checkout path and Node binary;
@@ -83,8 +84,14 @@ An update is the same command after checking out a new release, then `npm test`.
 
 Use [`.env.example`](https://github.com/codx-junior/codx-cloud-engine/blob/main/.env.example) as the source of truth. Config highlights:
 
-- `CJ_ADMIN_PASSWORD` — at least 12 bytes; only a password login.
-- `CJ_SESSION_SECRET` — at least 32 bytes; required and different from the admin password. Change it to sign out every session.
+- `CJ_ADMIN_USER`, `CJ_ADMIN_PASSWORD` — the bootstrap admin user and password
+  (password at least 12 characters). The first sign-in forces a password change
+  and TOTP enrollment from a QR code before the dashboard opens. Afterwards the
+  changed password hash and TOTP secret live in SQLite. Changing either env
+  value resets the account to the first-sign-in flow, which also recovers a lost
+  authenticator; restart the service after changing them.
+- `CJ_SESSION_SECRET` — at least 32 bytes; required and different from the admin
+  password. Change it to sign out every session.
 - `CJ_COOKIE_DOMAIN` — defaults to `CJ_CLOUD_HOST`. Keep it on an admin-only subtree. A broader parent that covers the tenant zone is narrowed to the admin host with a warning. Login/logout clear any legacy parent-domain cookie.
 - `CJ_CLOUD_EDGE_ZONE` — tenant hostname zone; must not be inside the admin host.
 - `CJ_CLOUD_TRAEFIK_ROUTES` — file-provider path written by the API.
@@ -98,6 +105,34 @@ Use [`.env.example`](https://github.com/codx-junior/codx-cloud-engine/blob/main/
 - `CJ_APP_OFFICIAL_REPO` — override the official source location for mirrors or test fixtures; the source remains protected.
 - `CJ_APP_REPO_TIMEOUT_MS` — timeout for a remote app repository git operation, default 120000.
 - `CJ_APP_POLL_INTERVAL_MS`, `CJ_APP_INSTALL_TIMEOUT_MS`, `CJ_APP_LOG_LIMIT_BYTES` — app installer log collection (see [apps.md](apps.md)).
+
+## Admin account recovery
+
+The first-login password change and TOTP secret are stored in `var/cloud.db`.
+There are three recovery paths:
+
+- **Host break-glass:** run `npm run admin:reset-password` on the engine host.
+  It generates a random password (or accepts `--password <value>`) and prints
+  it once. The authenticator is cleared by default so the next sign-in enrolls
+  a new one; `--keep-totp` preserves the current one.
+- **Email reset:** with `CJ_ADMIN_EMAIL` and Gmail delivery configured, the
+  **Forgot password?** link on `/login` sends a single-use, 30-minute link to
+  that address. Resetting signs out all sessions and clears the authenticator,
+  so the next sign-in uses the new password and enrolls a new authenticator.
+  Configure the Gmail OAuth client with `CJ_GMAIL_CLIENT_ID` /
+  `CJ_GMAIL_CLIENT_SECRET`, then run `npm run gmail:auth` once to store a
+  refresh token in `var/gmail-refresh-token`. The `gmail.send` scope is enough.
+  The default loopback redirect URI (`http://localhost:8765/oauth2/callback`)
+  must be listed on the OAuth client; `--manual` works with an
+  already-registered redirect URI by pasting back the code or URL. When the
+  script runs on a remote host, either forward the port over SSH or use
+  `--manual`.
+- **Bootstrap env pair:** edit `CJ_ADMIN_USER` or `CJ_ADMIN_PASSWORD` in `.env`
+  and restart. The changed bootstrap pair clears the stored password and TOTP
+  state, signs out existing sessions, and sends the next sign-in through the
+  password change and QR enrollment flow again. Rotate the bootstrap password
+  to a random value after recovery; it is not the password you use for daily
+  sign-in.
 
 ## Runtime files and backup
 

@@ -179,6 +179,39 @@ test('sync creates repository apps, follows updates and preserves local edits', 
   assert.ok(apps.listAppRepos().some((item) => item.origin === 'env' && item.spec === envDir))
 })
 
+test('app manifests declare persistent folders with safe paths', () => {
+  const folderApp = path.join(sourceRoot, 'apps', 'foldered')
+  writeApp(folderApp, { id: 'foldered', name: 'Foldered App' })
+  const manifestPath = path.join(folderApp, 'app.json')
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+  manifest.folders = [
+    { id: 'data', path: '/var/lib/foldered', description: 'Database and uploads' },
+    { id: 'site', path: '/opt/cj-foldered/site' },
+  ]
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+  const loaded = appRepos.loadAppRepository(folderApp, { refresh: false })
+  assert.equal(loaded.errors.length, 0)
+  assert.deepEqual(loaded.apps[0].folders, [
+    { id: 'data', path: '/var/lib/foldered', description: 'Database and uploads' },
+    { id: 'site', path: '/opt/cj-foldered/site', description: '' },
+  ])
+  assert.throws(
+    () => appRepos.normaliseFolders([{ id: 'bad', path: '/var' }]),
+    /system directory root/
+  )
+  assert.throws(
+    () => appRepos.normaliseFolders([{ id: 'escape', path: '/opt/../etc' }]),
+    /must not contain/
+  )
+  assert.throws(
+    () => appRepos.normaliseFolders([
+      { id: 'a', path: '/opt/a' },
+      { id: 'a', path: '/opt/b' },
+    ]),
+    /repeats folder/
+  )
+})
+
 test('the official fixture repo is still loadable', () => {
   const loaded = appRepos.loadAppRepository(FIXTURE, { refresh: false })
   assert.equal(loaded.errors.length, 0)

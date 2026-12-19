@@ -117,6 +117,7 @@
   <div class="spacer"></div>
   <nav class="links" aria-label="Site">
     <a href="/dashboard">Dashboard</a>
+    <a href="/dashboard/ssh-keys">SSH keys</a>
     <a href="/dashboard/api-keys">API keys</a>
     <a href="/healthz">Health</a>
     <a class="primary" href="/v1/meta">/v1/meta</a>
@@ -127,7 +128,7 @@
   <div class="hero">
     <p class="kicker">API reference · v1</p>
     <h2>Create and run virtual servers from another service.</h2>
-    <p>The API speaks a practical subset of the Hetzner Cloud v1 contract. Create a named key on the admin dashboard, send it as a Bearer token, and create servers, volumes and SSH keys. Reads are open to read-only keys; mutations need read-write.</p>
+    <p>The API speaks a practical subset of the Hetzner Cloud v1 contract. Create a named key on the admin dashboard, link it to servers from each server page, send it as a Bearer token, and create servers, volumes and SSH keys. Reads are open to read-only keys; mutations need read-write. User-role keys reach only linked servers and only their granted operations.</p>
     <div class="base">
       <span class="label">base URL</span>
       <span>__API_BASE__</span>
@@ -136,7 +137,9 @@
     </div>
     <div class="toc" aria-label="Contents">
       <a href="#auth">Authentication</a>
+      <a href="#api-key">API key</a>
       <a href="#quickstart">Quick start</a>
+      <a href="#mcp">MCP</a>
       <a href="#catalog">Catalog</a>
       <a href="#apps">Apps</a>
       <a href="#types">Server types</a>
@@ -159,12 +162,50 @@
     <pre><code>Authorization: Bearer cj_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</code></pre>
     <p>Create service keys at <a href="/dashboard/api-keys">/dashboard/api-keys</a>. The token is shown once; the server stores only its hash. The install-time project token in <code>var/token</code> also works and has full access.</p>
     <div class="grid">
-      <div class="card"><strong>role: user</strong><p><code>/v1</code> only. Can manage servers, volumes and SSH keys, but every <code>/admin/*</code> request answers <code>403 forbidden</code>. This is the role for tenant automation.</p></div>
+      <div class="card"><strong>role: user</strong><p><code>/v1</code> only. Reaches only servers linked to it; each link grants <code>read</code>, <code>restart</code>, <code>shutdown</code> and <code>delete</code> separately. Servers it creates are linked automatically. Every <code>/admin/*</code> request answers <code>403 forbidden</code>. This is the role for tenant automation and DSH agents.</p></div>
       <div class="card"><strong>role: admin</strong><p><code>/v1</code> plus the <a href="#admin-api">admin API</a>: host shares, server types, monitoring. Only give this to platform automation, never tenants.</p></div>
       <div class="card"><strong>scope: read / write</strong><p>Read-only keys can only GET; mutating requests answer <code>403 insufficient_scope</code>. A read-only admin key cannot change shares or types.</p></div>
       <div class="card"><strong>Revocation</strong><p>Revoking a key is immediate: its next request answers <code>401 unauthorized</code>. Keys are created and revoked only from the admin browser session.</p></div>
     </div>
     <div class="note">The install-time project token in <code>var/token</code> is a full-access admin credential. Browser sessions are admin too. A key can never mint another key.</div>
+    <p class="small muted">A user-role key is authorized per server by an explicit link; an unlinked server answers <code>404 not_found</code> and a linked server without the required permission answers <code>403 insufficient_scope</code>. Links grant read (GET), restart (power on, reboot, power cycle, reset), shutdown (shut down, power off) and delete. Other server changes (rename, resize, rebuild, protection, SSH-key enrollment, custom routes) remain operator-only for user keys. Volumes remain creator-owned. Link and permission changes are session-only, from a server's detail page or <code>/admin/servers/:id/api-keys</code>. Admin-role keys, the project token and the console keep the operator view. On the first start of this release, servers created by a user key are linked to it with all four permissions for write keys and read only for read-only keys; pre-existing resources without an owner can be claimed with <code>CJ_LEGACY_OWNER_KEY</code>. Revoking a key leaves its resources and links for the operator.</p>
+  </section>
+
+  <section class="panel" id="api-key">
+    <h3>Create an API key</h3>
+    <p>Keys are created and linked from the admin browser session. The installation token in <code>var/token</code> and admin-role keys authenticate <code>/v1</code>, but they cannot mint or revoke keys.</p>
+    <ol>
+      <li>Sign in at <a href="/login">/login</a> and open <a href="/dashboard/api-keys">API keys</a>.</li>
+      <li>Under <strong>Create API key</strong>, set <strong>Name</strong> (for example <code>dsh</code>), <strong>Role</strong> <code>user</code> and <strong>Scope</strong> <code>read-write</code>. Click <strong>Create key</strong> and copy the token from the dialog. The token is shown once.</li>
+      <li>Open a server under <a href="/dashboard/servers">Servers</a>, find the <strong>API keys</strong> panel, choose the key, tick <code>read</code>, <code>restart</code>, <code>shutdown</code> and/or <code>delete</code>, then click <strong>associate key</strong>. Repeat for each server DSH should manage. A server created with the key is linked automatically with all four permissions.</li>
+    </ol>
+    <p>For a script, log in as admin to get a session cookie, then use the session-only admin API. Use the admin host, not <code>localhost</code>: the cookie is scoped to it. The snippet requires <code>curl</code> and <code>jq</code>.</p>
+    <pre><code>set -euo pipefail
+export CJ_CLOUD_HOST=__CLOUD_HOST__
+export CJ_ADMIN_PASSWORD='...'
+
+umask 077
+COOKIE_JAR=$(mktemp)
+trap 'rm -f "$COOKIE_JAR"' EXIT
+
+curl -fsS -c "$COOKIE_JAR" -o /dev/null -X POST "https://${CJ_CLOUD_HOST}/login" \
+  --data-urlencode "password=${CJ_ADMIN_PASSWORD}" \
+  --data-urlencode "next=/dashboard/api-keys"
+
+KEY_JSON=$(curl -fsS -b "$COOKIE_JAR" -X POST "https://${CJ_CLOUD_HOST}/admin/api-keys" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"dsh","role":"user","scope":"write"}')
+TOKEN=$(printf '%s' "$KEY_JSON" | jq -r '.token')
+KEY_ID=$(printf '%s' "$KEY_JSON" | jq -r '.api_key.id')
+
+printf 'MCP URL: https://%s/api/mcp\nAPI key: %s\n' "$CJ_CLOUD_HOST" "$TOKEN"
+
+# Link one existing server (id or name). Repeat for every server DSH should reach.
+SERVER_ID=12
+curl -fsS -b "$COOKIE_JAR" -X POST "https://${CJ_CLOUD_HOST}/admin/servers/${SERVER_ID}/api-keys" \
+  -H 'Content-Type: application/json' \
+  -d "{\"api_key_id\":${KEY_ID},\"permissions\":{\"read\":true,\"restart\":true,\"shutdown\":true,\"delete\":true}}"</code></pre>
+    <p class="small muted">Grant only the permissions DSH needs: <code>read</code> lists and reads a server; <code>restart</code> covers power on, reboot, power cycle and reset; <code>shutdown</code> covers shut down and power off; <code>delete</code> deletes the server. Other server changes remain operator-only. A read-only key never receives mutation permissions.</p>
   </section>
 
   <section class="panel" id="quickstart">
@@ -204,6 +245,30 @@ curl -s "$CJ_API/actions/1" \
     <p class="small muted">A simple <code>name</code> becomes <code>&lt;name&gt;.__EDGE_ZONE__</code>; a dotted name is used as the FQDN. The response includes a one-time <code>root_password</code> when no SSH key is supplied.</p>
   </section>
 
+  <section class="panel" id="mcp">
+    <h3>MCP for DeepSeek Harness</h3>
+    <p>The same bearer-authenticated API is also exposed as a stateless Streamable HTTP MCP server at <code>/api/mcp</code>. It implements <code>initialize</code>, <code>ping</code>, <code>tools/list</code> and <code>tools/call</code>; each tool calls the matching <code>/v1</code> operation with the caller's token, so server links, per-link permissions, scope, validation and asynchronous actions stay identical. Read-only tokens receive only read tools.</p>
+    <pre><code>POST https://__CLOUD_HOST__/api/mcp
+Authorization: Bearer cj_...
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{"jsonrpc":"2.0","id":1,"method":"tools/list"}</code></pre>
+    <p><strong>DeepSeek Harness:</strong></p>
+    <ol>
+      <li>Create a <code>user</code>-role API key and link the servers it should manage, as described in <a href="#api-key">Create an API key</a>. An unlinked key sees no existing servers.</li>
+      <li>In DSH, open <strong>Plugins → Connectors</strong>. If the tab is missing, enable <strong>Connectors</strong> under <strong>Experimental plugins</strong>.</li>
+      <li>Choose <strong>Add MCP server</strong> and enter:
+        <pre><code>Name: engine
+URL: https://__CLOUD_HOST__/api/mcp
+Authentication: Bearer token
+Token: &lt;the API key from step 1&gt;</code></pre>
+      </li>
+      <li>Save. DSH stores the token with its credentials service and exposes the tools as <code>mcp__engine__&lt;tool&gt;</code>. Lifecycle tools return an action to poll with <code>mcp__engine__get_action</code>.</li>
+    </ol>
+    <p class="small muted">A write key sees the server tool catalog, and its links and permissions still gate every call: unlinked servers answer <code>404</code> and a missing permission answers <code>403</code>. Rename, resize, rebuild, protection, SSH-key enrollment and custom-route changes remain operator-only for user keys. Read-only tokens receive only read tools. <code>toolLoading: on-demand</code> keeps the catalog out of each request until an agent loads it. Tools also cover actions, metrics, app installs, volumes, project SSH keys and the catalog.</p>
+  </section>
+
   <section class="panel" id="catalog">
     <h3>Catalog and metadata</h3>
     <div class="table-wrap">
@@ -232,7 +297,7 @@ curl -s "$CJ_API/actions/1" \
   <section class="panel" id="apps">
     <h3>Apps</h3>
     <p>An app is a Hetzner-Cloud-style deployment preset: it names a service to install on the new server and supplies the installer. It is separate from a template (the machine: vCPU/RAM/disk/image) and can be combined with one. Pass <code>"app": "&lt;id&gt;"</code> to <code>POST /v1/servers</code>; the create response includes the server's <code>app</code> block. The server keeps its app selection in <code>labels["cj.io/app"]</code> and the <code>app</code> field of every server response.</p>
-    <p>The official catalog ships 50 apps, including <code>wordpress</code>, <code>codx-junior</code>, <code>nextcloud</code>, <code>gitea</code>, <code>gitlab</code>, <code>grafana</code>, <code>portainer</code>, <code>static-website</code>, <code>nodejs-website</code>, <code>python-website</code>, <code>docker</code>, <code>postgresql</code>, <code>redis</code> and <code>dsh</code>, plus the entrepreneur catalog (<code>online-store</code>, <code>appointments</code>, <code>crm</code>, <code>invoicing</code>, <code>email-marketing</code>, <code>helpdesk</code>, <code>project-management</code>, <code>time-tracking</code>, <code>online-courses</code> and <code>contracts</code>) and the business suite (<code>odoo</code>, <code>prestashop</code>, <code>nitropage</code>, <code>drupal</code>, <code>mautic</code>, <code>akaunting</code>, <code>chatwoot</code>, <code>postiz</code>, <code>bookstack</code> and <code>umami</code>) plus the social/content/mobile set (<code>mastodon</code>, <code>peertube</code>, <code>linkstack</code>, <code>penpot</code>, <code>castopod</code>, <code>excalidraw</code>, <code>pocketbase</code>, <code>directus</code>, <code>appsmith</code> and <code>nocodb</code>). Apps come from repositories that follow the <code>codx-cloud-engine-apps</code> format (<code>app.json</code> + <code>install.sh</code> + optional migrations). The official <code>codx-cloud-engine-apps</code> repository is always installed and cannot be removed. Add custom sources with <code>CJ_APP_REPOS</code> (comma-separated local folders or git URLs) or manage them from <strong>Apps › App repositories</strong> (<code>GET/POST /admin/app-repos</code>, <code>POST /admin/app-repos/sync</code>). A sync adds new apps and follows unedited repository versions; local operator edits are preserved unless <code>force</code> is used. List the exact active set with <code>GET /v1/apps</code>.</p>
+    <p>The official catalog ships 51 apps, including <code>wordpress</code>, <code>codx-junior</code>, <code>nextcloud</code>, <code>gitea</code>, <code>gitlab</code>, <code>grafana</code>, <code>portainer</code>, <code>static-website</code>, <code>nodejs-website</code>, <code>python-website</code>, <code>docker</code>, <code>postgresql</code>, <code>redis</code> and <code>dsh</code>, plus the entrepreneur catalog (<code>online-store</code>, <code>appointments</code>, <code>crm</code>, <code>invoicing</code>, <code>email-marketing</code>, <code>helpdesk</code>, <code>project-management</code>, <code>time-tracking</code>, <code>online-courses</code> and <code>contracts</code>) and the business suite (<code>odoo</code>, <code>prestashop</code>, <code>nitropage</code>, <code>drupal</code>, <code>mautic</code>, <code>akaunting</code>, <code>chatwoot</code>, <code>postiz</code>, <code>bookstack</code> and <code>umami</code>) plus the social/content/mobile set (<code>mastodon</code>, <code>peertube</code>, <code>linkstack</code>, <code>penpot</code>, <code>castopod</code>, <code>excalidraw</code>, <code>pocketbase</code>, <code>directus</code>, <code>appsmith</code> and <code>nocodb</code>). The newbie-ready set carries the <code>starter-kit</code> tag (<code>wordpress</code>, <code>ghost</code>, <code>online-store</code>, <code>prestashop</code>, <code>nitropage</code>, <code>appointments</code>, <code>online-courses</code>, <code>linkstack</code>, <code>castopod</code> and <code>photo-gallery</code>). Apps come from repositories that follow the <code>codx-cloud-engine-apps</code> format (<code>app.json</code> + <code>install.sh</code> + optional migrations). The official <code>codx-cloud-engine-apps</code> repository is always installed and cannot be removed. Add custom sources with <code>CJ_APP_REPOS</code> (comma-separated local folders or git URLs) or manage them from <strong>Apps › App repositories</strong> (<code>GET/POST /admin/app-repos</code>, <code>POST /admin/app-repos/sync</code>). A sync adds new apps and follows unedited repository versions; local operator edits are preserved unless <code>force</code> is used. List the exact active set with <code>GET /v1/apps</code>.</p>
     <p><strong>The DSH app</strong> (<code>"app": "dsh"</code>) installs DeepSeek Harness, puts nginx in front of it on <strong>port 80</strong> at <code>/dsh/</code> and lets DSH authenticate the browser with its own one-time process token. nginx has no HTTP basic auth; it strips the <code>/dsh</code> prefix and forwards directly to the loopback listener, rewriting the session cookie path to the mount. The usage output contains the tokenized DSH launch URL under <code>/dsh/</code>. The service is bound to loopback: nginx is the only process listening on port 80.</p>
     <p>Installers are generated by the control plane and run once on first boot from the NoCloud vendor-data, separately from the tenant <code>user_data</code>. They write <code>/var/lib/cj-app/state</code>, <code>/var/lib/cj-app/usage</code> and <code>/var/lib/cj-app/install.log</code>. The control plane reads those files through qemu-guest-agent and persists the usage and log in SQLite. The installer output is never left only in the guest: it stays reviewable after a reboot, a controller restart or deletion of the server.</p>
     <pre><code>GET /v1/servers/12/app
@@ -280,6 +345,7 @@ curl -s -b cookies -X DELETE __ADMIN_BASE__/admin/server-types/2</code></pre>
 
   <section class="panel" id="servers">
     <h3>Servers</h3>
+    <p class="small muted">A user-role key additionally needs a link to the server. GET routes need <code>read</code>, <code>DELETE</code> needs <code>delete</code>, power on / reboot / power cycle / reset need <code>restart</code>, and shut down / power off need <code>shutdown</code>. Rename (<code>PUT</code>), resize, rebuild, protection changes, SSH-key enrollment and custom routes are operator-only for a user key. A linked server without the required permission answers <code>403 insufficient_scope</code>; an unlinked server answers <code>404 not_found</code>. A server created through a key is linked to it automatically with all four permissions.</p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr></thead>
@@ -293,11 +359,17 @@ curl -s -b cookies -X DELETE __ADMIN_BASE__/admin/server-types/2</code></pre>
           <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id/metrics</td><td>any key</td><td>CPU and disk time series; see <a href="#metrics">Metrics</a>.</td></tr>
           <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id/app</td><td>any key</td><td>The server's app, usage output and every retained deployment log.</td></tr>
           <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id/app/status</td><td>any key</td><td>Compact app install status check: <code>status</code>, <code>ready</code>, <code>done</code>, <code>finished</code>; no installer log.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id/routes</td><td>any key</td><td>Custom hostnames registered on this server (the app's custom domains).</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/servers/:id/routes</td><td>read-write</td><td>Register a custom hostname on this server. Body: <code>hostname</code>. Creates <code>Host(&lt;hostname&gt;)</code> → guest :80 at the root path; hostnames in the workspace zone or an admin host are refused. Same-server repeats are idempotent.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/v1/servers/:id/routes/:routeId</td><td>read-write</td><td>Remove a custom hostname route from this server.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/servers/:id/ssh_keys</td><td>any key</td><td>Keys authorized on this server, with the edge SSH port and whether SSH is exposed.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/servers/:id/ssh_keys</td><td>read-write</td><td>Authorize a key on this server. Body: <code>{"ssh_key":"deployer"}</code> or <code>{"public_key":"ssh-ed25519 AAAA...","name":"deployer"}</code>. A new public key is registered automatically. The guest's authorized_keys is updated and SSH is exposed on the edge port.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/v1/servers/:id/ssh_keys/:key</td><td>read-write</td><td>Revoke a key from this server. <code>:key</code> is the key id, name, fingerprint or URL-encoded public key. If no tenant keys remain, public SSH is withdrawn.</td></tr>
         </tbody>
       </table>
     </div>
     <h4>Server action commands</h4>
-    <p>All are <code>POST</code>, require read-write, and return <code>{ action }</code> with progress:</p>
+    <p>All are <code>POST</code>, require read-write, and return <code>{ action }</code> with progress. A user-role key also needs the matching link permission: <code>restart</code> for start, reboot, power cycle and reset; <code>shutdown</code> for shut down and power off; <code>delete</code> for delete. Rebuild, resize and protection changes are operator-only for user keys.</p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Path suffix</th><th>Body</th><th>Effect</th></tr></thead>
@@ -388,13 +460,14 @@ Authorization: Bearer $CJ_TOKEN</code></pre>
         <thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td><span class="method get">GET</span></td><td class="mono">/v1/ssh_keys</td><td>any key</td><td>List keys. Supports <code>label_selector</code> and pagination.</td></tr>
-          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/ssh_keys</td><td>read-write</td><td>Body: <code>{"name":"deploy","public_key":"ssh-ed25519 AAAA..."}</code>.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/ssh_keys</td><td>read-write</td><td>Register a key. Body: <code>{"name":"deploy","public_key":"ssh-ed25519 AAAA...","labels":{}}</code>.</td></tr>
           <tr><td><span class="method get">GET</span></td><td class="mono">/v1/ssh_keys/:id</td><td>any key</td><td>One key by id or name.</td></tr>
-          <tr><td><span class="method del">DELETE</span></td><td class="mono">/v1/ssh_keys/:id</td><td>read-write</td><td>Delete a key.</td></tr>
+          <tr><td><span class="method put">PUT</span></td><td class="mono">/v1/ssh_keys/:id</td><td>read-write</td><td>Rename a key or replace its labels. The public key itself is immutable.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/v1/ssh_keys/:id</td><td>read-write</td><td>Unregister a key from the project. Servers that already enrolled it keep it until the key is removed there.</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="small muted">Pass key ids or names in <code>ssh_keys</code> when creating a server. With keys, SSH is key-only on the edge IP at the port in the <code>cj.io/ssh-port</code> label; without keys, SSH stays on the host loopback and the create response carries a one-time root password.</p>
+    <p class="small muted">Pass key ids or names in <code>ssh_keys</code> when creating a server, or add/remove keys on an existing server via <code>/v1/servers/:id/ssh_keys</code> (and the server page in the console). With keys, SSH is key-only on the edge IP at the port in the <code>cj.io/ssh-port</code> label; without keys, SSH stays on the host loopback and the create response carries a one-time root password. Changes on a running server are applied through qemu-guest-agent; when the agent is unavailable the server is stopped, patched offline and restarted.</p>
   </section>
 
   <section class="panel" id="admin-api">
@@ -428,7 +501,14 @@ Authorization: Bearer $CJ_TOKEN</code></pre>
           <tr><td><span class="method get">GET</span></td><td class="mono">/admin/app-deployments</td><td>All retained app deployment logs, newest first. Filters: <code>server</code>, <code>app</code>, <code>status</code>, <code>limit</code>; <code>include_output=0</code> omits the log.</td></tr>
           <tr><td><span class="method get">GET</span></td><td class="mono">/admin/app-deployments/:id</td><td>One deployment with its full installer log and usage output.</td></tr>
           <tr><td><span class="method get">GET</span></td><td class="mono">/admin/servers/:id/app</td><td>The same app projection for a server, including earlier deployments.</td></tr>
-          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/api-keys</td><td>List keys (prefix, role, scope, last use).</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/servers/:id/ssh-keys</td><td>Authorized keys of the server plus the registered key catalog.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/servers/:id/ssh-keys</td><td>Authorize (or register and authorize) a public key on the server. Body: <code>ssh_key</code> id/name or <code>public_key</code> (+ optional <code>name</code>).</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/admin/servers/:id/ssh-keys/:key</td><td>Revoke a key from the server by id, name, fingerprint or public key.</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/api-keys</td><td>List keys (prefix, role, scope, last use, linked server count and linked servers with permissions).</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/admin/servers/:id/api-keys</td><td>User-role keys linked to the server with their permissions.</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/admin/servers/:id/api-keys</td><td>Link or update a key. Session only. Body: <code>api_key_id</code> and <code>permissions</code> (<code>read</code>, <code>restart</code>, <code>shutdown</code>, <code>delete</code>).</td></tr>
+          <tr><td><span class="method put">PUT</span></td><td class="mono">/admin/servers/:id/api-keys/:keyId</td><td>Replace the four permissions of an existing link. Session only.</td></tr>
+          <tr><td><span class="method del">DELETE</span></td><td class="mono">/admin/servers/:id/api-keys/:keyId</td><td>Unlink a key from the server. Session only.</td></tr>
           <tr><td><span class="method post">POST</span></td><td class="mono">/admin/api-keys</td><td>Mint a key. Session only. Body: <code>name</code>, <code>role</code> (<code>user</code>/<code>admin</code>), <code>scope</code> (<code>read</code>/<code>write</code>).</td></tr>
           <tr><td><span class="method del">DELETE</span></td><td class="mono">/admin/api-keys/:id</td><td>Revoke a key. Session only.</td></tr>
           <tr><td><span class="method get">GET</span></td><td class="mono">/admin/host-shares</td><td><code>410 deprecated</code>. Use <code>/admin/shares</code> and <code>/admin/share-mounts</code>.</td></tr>
@@ -499,7 +579,7 @@ Authorization: Bearer $CJ_TOKEN</code></pre>
         <tbody>
           <tr><td class="mono">400</td><td class="mono">invalid_input</td><td>Bad JSON, missing field, invalid name/size/type.</td></tr>
           <tr><td class="mono">401</td><td class="mono">unauthorized</td><td>Missing, revoked or unknown Bearer token.</td></tr>
-          <tr><td class="mono">403</td><td class="mono">insufficient_scope</td><td>A read-only key attempted a mutation.</td></tr>
+          <tr><td class="mono">403</td><td class="mono">insufficient_scope</td><td>A read-only key attempted a mutation, or a linked key lacks the required permission on that server.</td></tr>
           <tr><td class="mono">403</td><td class="mono">forbidden</td><td>Cross-origin admin request.</td></tr>
           <tr><td class="mono">404</td><td class="mono">not_found</td><td>Unknown resource or endpoint.</td></tr>
           <tr><td class="mono">410</td><td class="mono">deprecated</td><td>An old endpoint was retired; the message names its replacement (for example <code>/admin/host-shares</code>).</td></tr>
@@ -518,7 +598,7 @@ Authorization: Bearer $CJ_TOKEN</code></pre>
       <li><strong>Request bodies:</strong> JSON, at most 1 MiB. Cloud-init <code>user_data</code> is limited to 32 KiB.</li>
       <li><strong>Idempotency:</strong> create requests are not idempotent; names are unique while active.</li>
       <li><strong>SSH/HTTP:</strong> each server gets an edge HTTP port and an SSH port. The edge routes HTTPS by hostname, not by IP.</li>
-      <li><strong>Admin:</strong> <code>/dashboard</code> and <code>/admin/*</code> are the operator surface. They accept the browser session or an admin API key (write scope for mutations); user keys are refused with <code>403</code>. They are not part of the Hetzner-compatible <code>/v1</code> contract.</li>
+      <li><strong>Admin:</strong> <code>/dashboard</code> and <code>/admin/*</code> are the operator surface. They accept the browser session or an admin API key (write scope for mutations); user keys are refused with <code>403</code>. API key minting, revocation and server links are session-only. They are not part of the Hetzner-compatible <code>/v1</code> contract.</li>
     </ul>
   </section>
 

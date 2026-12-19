@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { completeFirstLogin } from './helpers/admin.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CLOUD = ROOT
@@ -63,6 +64,7 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
       CJ_COOKIE_DOMAIN: 'cloud.example.test',
       CJ_TRAEFIK_DASHBOARD_URL: 'https://traefik.cloud.example.test/dashboard/',
       CJ_HOST_SHARES_ROOTS: path.join(dataDir, 'shares'),
+      CJ_ADMIN_USER: 'admin',
       CJ_ADMIN_PASSWORD: 'test-admin-password',
       CJ_SESSION_SECRET: '0123456789abcdef0123456789abcdef',
       CJ_CLOUD_TOKEN: 'cj_test_token',
@@ -103,23 +105,15 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   const loginPage = await (await fetch(`${base}/login?next=/dashboard/servers`)).text()
   assert.match(loginPage, /name="next" value="\/dashboard\/servers"/)
 
-  const login = await fetch(`${base}/login`, {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'password=test-admin-password&next=%2Fdashboard%2Fservers',
+  const { cookie } = await completeFirstLogin(base, {
+    password: 'test-admin-password',
+    next: '/dashboard/servers',
   })
-  assert.equal(login.status, 302)
-  assert.equal(login.headers.get('location'), '/dashboard/servers')
-  const setCookie = login.headers.get('set-cookie') || ''
-  const cookie = setCookie.split(';')[0]
   assert.match(cookie, /^cj_admin=/)
-  assert.match(setCookie, /Domain=cloud\.example\.test/)
-  assert.doesNotMatch(setCookie, /Domain=\.?example\.test/)
 
   const withSession = (url, options = {}) => fetch(url, { ...options, headers: { Cookie: cookie, ...(options.headers || {}) } })
 
-  for (const section of ['/dashboard', '/dashboard/servers', '/dashboard/apps', '/dashboard/server-types', '/dashboard/templates', '/dashboard/volumes', '/dashboard/shares', '/dashboard/analytics', '/dashboard/security', '/dashboard/canary', '/dashboard/docs', '/dashboard/actions', '/dashboard/api-keys', '/dashboard/traefik', '/dashboard/nope']) {
+  for (const section of ['/dashboard', '/dashboard/servers', '/dashboard/apps', '/dashboard/ssh-keys', '/dashboard/server-types', '/dashboard/templates', '/dashboard/volumes', '/dashboard/shares', '/dashboard/analytics', '/dashboard/security', '/dashboard/canary', '/dashboard/docs', '/dashboard/actions', '/dashboard/api-keys', '/dashboard/traefik', '/dashboard/nope']) {
     const response = await withSession(`${base}${section}`)
     assert.equal(response.status, 200, section)
     const body = await response.text()
@@ -134,6 +128,7 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.match(shell, /data-nav="analytics"/)
   assert.match(shell, /data-nav="security"/)
   assert.match(shell, /data-nav="canary"/)
+  assert.match(shell, /data-nav="ssh-keys"/)
   // The SSH console advertises its copy-on-select feedback in the header.
   assert.match(shell, /id="terminalCopied"[^>]*role="status"/)
 
@@ -144,6 +139,15 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.match(appSource, /\/dashboard\/servers\/\$\{/)
   assert.match(appSource, /admin\/monitoring\/overview/)
   assert.match(appSource, /admin\/api-keys/)
+  assert.match(appSource, /function renderServerApiKeys/)
+  assert.match(appSource, /data-api-key-expand/)
+  assert.match(appSource, /data-server-key-perm/)
+  assert.match(appSource, /serverApiKeyForm/)
+  assert.match(appSource, /key-servers-toggle/)
+  assert.match(appSource, /function renderSshKeys/)
+  assert.match(appSource, /data-ssh-key-delete/)
+  assert.match(appSource, /function renderServerSshKeys/)
+  assert.match(appSource, /\/admin\/servers\/\$\{encodeURIComponent\(id\)\}\/ssh-keys/)
   assert.match(appSource, /admin\/templates/)
   assert.match(appSource, /admin\/app-deployments/)
   assert.match(appSource, /admin\/apps/)
@@ -594,6 +598,71 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
 
   const projectAuth = { Authorization: 'Bearer cj_test_token' }
 
+  // SSH keys: register and unregister in the project catalog, expose them on a
+  // server, and validate the server endpoints without touching QEMU.
+  const testPublicKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA deployer@other-server'
+  assert.equal((await fetch(`${base}/v1/ssh_keys`)).status, 401)
+  const sshKeyCreate = await fetch(`${base}/v1/ssh_keys`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'deployer', public_key: testPublicKey, labels: { role: 'deploy' } }),
+  })
+  assert.equal(sshKeyCreate.status, 201)
+  const sshKey = (await sshKeyCreate.json()).ssh_key
+  assert.match(sshKey.fingerprint, /^SHA256:/)
+  assert.equal(sshKey.labels.role, 'deploy')
+  assert.equal(sshKey.public_key, testPublicKey)
+  const sshKeyDuplicate = await fetch(`${base}/v1/ssh_keys`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'deployer', public_key: testPublicKey }),
+  })
+  assert.equal(sshKeyDuplicate.status, 409)
+  assert.equal((await sshKeyDuplicate.json()).error.code, 'uniqueness_error')
+  const sshKeyBad = await fetch(`${base}/v1/ssh_keys`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'bad-key', public_key: 'not-a-public-key' }),
+  })
+  assert.equal(sshKeyBad.status, 400)
+  assert.equal((await sshKeyBad.json()).error.code, 'invalid_input')
+  const sshKeyList = await (await fetch(`${base}/v1/ssh_keys`, { headers: projectAuth })).json()
+  assert.ok(sshKeyList.ssh_keys.some((entry) => entry.id === sshKey.id))
+  const sshKeyUpdate = await fetch(`${base}/v1/ssh_keys/${sshKey.id}`, {
+    method: 'PUT',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'deployer-2', labels: { role: 'ops' } }),
+  })
+  assert.equal(sshKeyUpdate.status, 200)
+  const updatedSshKey = (await sshKeyUpdate.json()).ssh_key
+  assert.equal(updatedSshKey.name, 'deployer-2')
+  assert.equal(updatedSshKey.labels.role, 'ops')
+  assert.equal((await fetch(`${base}/v1/ssh_keys/deployer-2`, { headers: projectAuth })).status, 200)
+  const consoleKeys = await withSession(`${base}/admin/api/ssh_keys`)
+  assert.equal(consoleKeys.status, 200)
+  assert.ok((await consoleKeys.json()).ssh_keys.some((entry) => entry.id === sshKey.id))
+  assert.equal((await fetch(`${base}/v1/servers/999/ssh_keys`, { headers: projectAuth })).status, 404)
+  const attachUnknownServer = await fetch(`${base}/v1/servers/999/ssh_keys`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ssh_key: sshKey.id }),
+  })
+  assert.equal(attachUnknownServer.status, 404)
+  assert.equal((await withSession(`${base}/admin/servers/999/ssh-keys`)).status, 404)
+  const adminAttachUnknownServer = await withSession(`${base}/admin/servers/999/ssh-keys`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ public_key: 'nope' }),
+  })
+  assert.equal(adminAttachUnknownServer.status, 404)
+  const sshKeyDelete = await fetch(`${base}/v1/ssh_keys/${sshKey.id}`, {
+    method: 'DELETE',
+    headers: projectAuth,
+  })
+  assert.equal(sshKeyDelete.status, 204)
+  const sshKeyAfterDelete = await (await fetch(`${base}/v1/ssh_keys`, { headers: projectAuth })).json()
+  assert.equal(sshKeyAfterDelete.ssh_keys.some((entry) => entry.id === sshKey.id), false)
+
   // The app catalog is public to authenticated callers and exposed through
   // /v1/meta. The admin deployment log endpoint is admin-only and empty here.
   const appList = await (
@@ -736,6 +805,100 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.equal((await fetch(`${base}/v1/apps/crud-test-app`, { headers: projectAuth })).status, 404)
   const deletedList = await (await withSession(`${base}/admin/apps?include_deleted=1`)).json()
   assert.ok(deletedList.apps.some((app) => app.id === 'crud-test-app' && app.deleted === true))
+
+  // Persistent app folders: the folder list is part of the app projection and
+  // share/volume mappings can target those declared destinations.
+  const folderApp = await withSession(`${base}/admin/apps`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Folder Test App',
+      script: 'cat > "$USAGE_FILE" <<EOF\nURL: https://$CJ_HOSTNAME/\nEOF\n',
+      folders: [
+        { id: 'data', path: '/var/lib/folder-test', description: 'Persistent test data' },
+        { id: 'site', path: '/opt/cj-folder-test', description: 'Persistent test site' },
+      ],
+    }),
+  })
+  assert.equal(folderApp.status, 201)
+  const folderAppJson = await folderApp.json()
+  assert.deepEqual(folderAppJson.app.folders, [
+    { id: 'data', path: '/var/lib/folder-test', description: 'Persistent test data' },
+    { id: 'site', path: '/opt/cj-folder-test', description: 'Persistent test site' },
+  ])
+  const folderPublic = await (await fetch(`${base}/v1/public/apps/folder-test-app`)).json()
+  assert.equal(folderPublic.app.folders[0].path, '/var/lib/folder-test')
+  routeDb
+    .prepare(
+      `insert into servers
+         (id, project_id, name, hostname, status, server_type_id, image_id, image_name, location_id,
+          datacenter_id, cpus, memory, disk, http_port, ssh_port, app_id, app_name, created, updated)
+       values (901, 1, 'folder-test', 'folder-test.vm.example', 'off', 7, 1, 'ubuntu-24.04', 1, 1, 1, 2, 20, 39010, 39011, 'folder-test-app', 'Folder Test App', '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z')`
+    )
+    .run()
+  routeDb
+    .prepare(
+      `insert into volumes
+         (id, project_id, name, size, server_id, format, location_id, path, labels, created)
+       values (901, 1, 'folder-volume', 20, 901, 'ext4', 1, ?, '{}', '2026-12-14T00:00:00Z')`
+    )
+    .run(path.join(dataDir, 'folder-volume.qcow2'))
+  const shareDir = path.join(dataDir, 'shares')
+  fs.mkdirSync(shareDir, { recursive: true })
+  const shareCreated = await withSession(`${base}/admin/shares`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'folder-share', host_path: shareDir }),
+  })
+  assert.equal(shareCreated.status, 201)
+  const shareJson = await shareCreated.json()
+  const shareMounted = await withSession(`${base}/admin/share-mounts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ server: 901, share: shareJson.share.id, app_folder: 'data' }),
+  })
+  assert.equal(shareMounted.status, 201)
+  const shareMountedJson = await shareMounted.json()
+  assert.equal(shareMountedJson.mount.mount_point, '/var/lib/folder-test')
+  assert.equal(shareMountedJson.mount.app_folder, 'data')
+  assert.equal(shareMountedJson.mount.readonly, false)
+  const reservedMount = await withSession(`${base}/admin/share-mounts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ server: 901, share: shareJson.share.id, mount_point: '/var/lib/other' }),
+  })
+  assert.equal(reservedMount.status, 400)
+  const volumeMounted = await withSession(`${base}/admin/volume-mounts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ server: 901, volume: 901, app_folder: '/var/lib/folder-test' }),
+  })
+  assert.equal(volumeMounted.status, 409, 'a share already occupies the folder')
+  const volumeMountedAgain = await withSession(`${base}/admin/volume-mounts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ server: 901, volume: 901, app_folder: 'site' }),
+  })
+  assert.equal(volumeMountedAgain.status, 201)
+  const volumeMountedJson = await volumeMountedAgain.json()
+  assert.equal(volumeMountedJson.volume_mount.mount_point, '/opt/cj-folder-test')
+  assert.equal(volumeMountedJson.volume_mount.app_folder, 'site')
+  // The mount action renders /run/cj-config/mounts.json for the guest service.
+  const mountActionId = volumeMountedJson.action.id
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const actionResponse = await fetch(`${base}/v1/actions/${mountActionId}`, { headers: projectAuth })
+    const actionJson = await actionResponse.json()
+    if (actionJson.action?.status === 'success') break
+    assert.notEqual(actionJson.action?.status, 'error', actionJson.action?.error?.message)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  const mountsConfig = JSON.parse(
+    fs.readFileSync(path.join(dataDir, 'servers', '901', 'share-config', 'mounts.json'), 'utf8')
+  )
+  assert.equal(mountsConfig.mounts[0].target, '/var/lib/folder-test')
+  assert.equal(mountsConfig.mounts[0].app_folder, 'data')
+  assert.equal(mountsConfig.volumes[0].device, '/dev/disk/by-id/virtio-vol901')
+  assert.equal(mountsConfig.volumes[0].target, '/opt/cj-folder-test')
   const deploymentList = await withSession(`${base}/admin/app-deployments`)
   assert.equal(deploymentList.status, 200)
   assert.deepEqual((await deploymentList.json()).deployments, [])
@@ -768,6 +931,81 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   const appServer = await (await fetch(`${base}/v1/servers/900`, { headers: projectAuth })).json()
   assert.equal(appServer.server.app.status, 'succeeded')
   assert.equal(appServer.server.app.ready, true)
+
+  // Custom hostnames on an app server use the tenant-scoped route API. A
+  // project token can register/remove them without the admin session; the
+  // hostname must be outside the workspace zone and admin names, and the same
+  // server can repeat the create idempotently.
+  assert.equal((await fetch(`${base}/v1/servers/900/routes`)).status, 401)
+  const routeInZone = await fetch(`${base}/v1/servers/900/routes`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hostname: 'shop.vm.example.test' }),
+  })
+  assert.equal(routeInZone.status, 400)
+  assert.match((await routeInZone.json()).error.message, /workspace zone/)
+  const routeAdminHost = await fetch(`${base}/v1/servers/900/routes`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hostname: 'cloud.example.test' }),
+  })
+  assert.equal(routeAdminHost.status, 400)
+  const createdDomainRoute = await fetch(`${base}/v1/servers/900/routes`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hostname: 'Shop.Example.test.' }),
+  })
+  assert.equal(createdDomainRoute.status, 201)
+  const createdDomainRouteJson = await createdDomainRoute.json()
+  const domainRoute = createdDomainRouteJson.route
+  assert.equal(domainRoute.hostname, 'shop.example.test')
+  assert.equal(domainRoute.path_prefix, '/')
+  assert.equal(domainRoute.target_port, 80)
+  assert.equal(domainRoute.rule, 'Host(`shop.example.test`)')
+  assert.equal(createdDomainRouteJson.restart_required, false)
+  const repeatedDomainRoute = await fetch(`${base}/v1/servers/900/routes`, {
+    method: 'POST',
+    headers: { ...projectAuth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hostname: 'shop.example.test' }),
+  })
+  assert.equal(repeatedDomainRoute.status, 200)
+  const repeatedDomainRouteJson = await repeatedDomainRoute.json()
+  assert.equal(repeatedDomainRouteJson.created, false)
+  assert.equal(repeatedDomainRouteJson.route.id, domainRoute.id)
+  const domainRoutes = await (
+    await fetch(`${base}/v1/servers/900/routes`, { headers: projectAuth })
+  ).json()
+  assert.ok(domainRoutes.routes.some((route) => route.id === domainRoute.id))
+  const routesWithDomain = JSON.parse(
+    fs.readFileSync(path.join(dataDir, 'cj-cloud.yaml'), 'utf8')
+  )
+  assert.equal(
+    routesWithDomain.http.routers[`cj-route-${domainRoute.id}`].rule,
+    'Host(`shop.example.test`)'
+  )
+  assert.equal(
+    routesWithDomain.http.services[`cj-route-${domainRoute.id}`].loadBalancer.servers[0].url,
+    'http://127.0.0.1:39000'
+  )
+  const removedDomainRoute = await fetch(
+    `${base}/v1/servers/900/routes/${domainRoute.id}`,
+    { method: 'DELETE', headers: projectAuth }
+  )
+  assert.equal(removedDomainRoute.status, 200)
+  assert.equal((await removedDomainRoute.json()).deleted, true)
+  const routesAfterDomain = JSON.parse(
+    fs.readFileSync(path.join(dataDir, 'cj-cloud.yaml'), 'utf8')
+  )
+  assert.equal(routesAfterDomain.http.routers[`cj-route-${domainRoute.id}`], undefined)
+  assert.equal(
+    (await fetch(`${base}/v1/servers/900/routes/${domainRoute.id}`, {
+      method: 'DELETE',
+      headers: projectAuth,
+    })).status,
+    404
+  )
+  assert.equal((await fetch(`${base}/v1/servers/900/routes`, { headers: projectAuth }).then((r) => r.json())).routes.length, 0)
+
   const unknownApp = await fetch(`${base}/v1/servers`, {
     method: 'POST',
     headers: { ...projectAuth, 'Content-Type': 'application/json' },
@@ -870,6 +1108,8 @@ test('dashboard sections, console assets and monitoring API are routed', { timeo
   assert.match(writePayload.api_key.token_prefix, /^cj_/)
   assert.equal(writePayload.api_key.active, true)
   assert.equal(Object.hasOwn(writePayload.api_key, 'token'), false)
+  assert.equal(writePayload.api_key.server_count, 0)
+  assert.deepEqual(writePayload.api_key.servers, [])
 
   const duplicate = await createKey({ name: 'ci-deployer', scope: 'write' })
   assert.equal(duplicate.status, 409)

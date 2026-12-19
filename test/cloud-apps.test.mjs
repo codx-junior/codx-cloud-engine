@@ -94,6 +94,17 @@ test('the DSH app listens on port 80 at /dsh behind nginx and uses the DSH proce
   assert.match(script, /dsh web:/)
   assert.match(script, /DSH launch URL\s*\(contains the one-time process token\): \$LAUNCH_URL/)
   assert.match(script, /DSH authenticates with its process token/)
+  assert.match(script, /Environment=DSH_PERMISSION_MODE=danger-full-access/)
+  assert.match(script, /usermod -aG sudo dsh/)
+  assert.match(script, /dsh ALL=\(ALL:ALL\) NOPASSWD:ALL/)
+  assert.match(script, /\/etc\/sudoers\.d\/cj-dsh/)
+  assert.match(script, /visudo -cf \/etc\/sudoers\.d\/cj-dsh/)
+  assert.match(script, /thinkingFormat: deepseek/)
+  assert.match(script, /supportsReasoningEffort: true/)
+  assert.match(script, /requiresReasoningContentOnAssistantMessages: true/)
+  assert.match(script, /reasoningEfforts:/)
+  assert.match(script, /low: low/)
+  assert.match(script, /max: max/)
   assert.match(script, /URL: https:\/\/\$CJ_HOSTNAME\/dsh\//)
   assert.deepEqual(Object.keys(app.env).sort(), [
     'CODX_JUNIOR_AI_KEY',

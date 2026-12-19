@@ -14,7 +14,9 @@ process.env.CJ_CLOUD_DATA = dataDir
 process.env.CJ_CLOUD_TOKEN = 'cj_access_test_token'
 
 const access = await import('../lib/access.mjs')
-const { seedTenantKeys, writeSeed } = await import('../lib/qemu.mjs')
+const sshKeys = await import('../lib/sshKeys.mjs')
+const { attachedSshKeys, findAttachedSshKey } = await import('../lib/serverKeys.mjs')
+const { rewriteSeedKeys, seedTenantKeys, seedTenantKeysFor, writeSeed } = await import('../lib/qemu.mjs')
 
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
 
@@ -44,6 +46,31 @@ test('authorizedKeysWith appends a key once and keeps existing entries', () => {
   assert.match(next, /tenant/)
   assert.match(next, /console/)
   assert.equal(next, access.authorizedKeysWith(next, console))
+})
+
+test('authorizedKeysWithout removes only the selected key', () => {
+  const first = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA first'
+  const second = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBB second'
+  const third = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICCC third'
+  const text = `${first}\n${second}\n${third}\n`
+  const removed = access.authorizedKeysWithout(text, second)
+  assert.equal(access.authorizedKeyPresent(removed, second), false)
+  assert.equal(access.authorizedKeyPresent(removed, first), true)
+  assert.equal(access.authorizedKeyPresent(removed, third), true)
+  assert.equal(access.authorizedKeysWithout(removed, second), removed)
+})
+
+test('public SSH keys are validated, canonicalized and fingerprinted', () => {
+  const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA deployer@other-server'
+  assert.equal(sshKeys.normalizePublicKey(`  ${key}  `), key)
+  assert.equal(sshKeys.normalizePublicKey('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA'), 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA')
+  assert.match(sshKeys.sshFingerprint(key), /^SHA256:[A-Za-z0-9+/]+$/)
+  assert.equal(sshKeys.sameSshKey(key, 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA another-comment'), true)
+  assert.equal(sshKeys.sameSshKey(key, 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBB another'), false)
+  assert.throws(() => sshKeys.normalizePublicKey(''), /required/)
+  assert.throws(() => sshKeys.normalizePublicKey('ssh-unknown AAAAC3NzaC1lZDI1NTE5AAAAIAAA'), /unsupported/)
+  assert.throws(() => sshKeys.normalizePublicKey('ssh-ed25519 not-base64!'), /base64/)
+  assert.throws(() => sshKeys.normalizePublicKey(`${key}\nrm -rf /`), /control characters/)
 })
 
 test('seedTenantKeys keeps tenant keys and drops only the platform key', () => {
@@ -80,6 +107,40 @@ test('new servers ship a quiet qemu-guest-agent drop-in', { skip: spawnSync('gen
   assert.match(vendor, /qemu-guest-agent\.service\.d\/10-cj-quiet\.conf/)
   assert.match(vendor, /LogLevelMax=warning/)
   assert.match(vendor, /systemctl, restart, qemu-guest-agent/)
+})
+
+test('rewriteSeedKeys preserves the root password and enrolls the new key set', { skip: spawnSync('genisoimage', ['--version']).status !== 0 }, async () => {
+  const management = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDDD engine-console'
+  const first = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA server-a'
+  const second = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBB server-b'
+  const server = {
+    id: 424243,
+    hostname: 'keys-test.vm.example.test',
+    root_password: 'correct horse battery staple',
+    user_data: '#cloud-config\n{}\n',
+  }
+  await writeSeed(server, [], management)
+  await rewriteSeedKeys(server, [first, second], management)
+  assert.deepEqual(seedTenantKeysFor(server.id, management), [first, second])
+  const vendor = fs.readFileSync(path.join(dataDir, 'servers', String(server.id), 'vendor-data'), 'utf8')
+  assert.match(vendor, /root:correct horse battery staple/)
+  assert.match(vendor, /AAAAC3NzaC1lZDI1NTE5AAAAIAAA server-a/)
+  assert.match(vendor, /AAAAC3NzaC1lZDI1NTE5AAAAIBBB server-b/)
+})
+
+test('attachedSshKeys and findAttachedSshKey read the seed and match by identity', { skip: spawnSync('genisoimage', ['--version']).status !== 0 }, async () => {
+  const management = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDDD engine-console'
+  const first = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA server-a'
+  const second = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBB server-b'
+  const server = { id: 424244, hostname: 'keys-read.vm.example.test', root_password: 'another-strong-password', user_data: '' }
+  await writeSeed(server, [], management)
+  await rewriteSeedKeys(server, [first, second], management)
+  const attached = attachedSshKeys(server, { managementKey: management })
+  assert.equal(attached.length, 2)
+  assert.equal(attached[0].name, 'server-a')
+  assert.match(attached[0].fingerprint, /^SHA256:/)
+  assert.equal(findAttachedSshKey(server, attached[1].fingerprint, { managementKey: management }).public_key, second)
+  assert.equal(findAttachedSshKey(server, 'not-there', { managementKey: management }), null)
 })
 
 test('openssl produces a SHA-512 crypt hash for the guest', async () => {

@@ -57,6 +57,7 @@ export default defineConfig({
     siteTitle: 'codx-cloud-engine',
     nav: [
       { text: 'Guide', link: '/guide/getting-started' },
+      { text: 'MCP', link: '/guide/mcp' },
       { text: 'Screenshots', link: '/screenshots' },
       { text: 'Architecture', link: '/architecture' },
       { text: 'Operations', link: '/operations' },
@@ -72,6 +73,7 @@ export default defineConfig({
           items: [
             { text: 'Overview', link: '/' },
             { text: 'Getting started', link: '/guide/getting-started' },
+            { text: 'DeepSeek Harness (MCP)', link: '/guide/mcp' },
             { text: 'Screenshots', link: '/screenshots' },
           ],
         },

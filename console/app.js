@@ -62,6 +62,7 @@ const state = {
   actions: [],
   shares: [],
   mounts: [],
+  volumeMounts: [],
   routes: [],
   automaticRoutes: [],
   types: [],
@@ -69,6 +70,7 @@ const state = {
   images: [],
   keys: [],
   apiKeys: [],
+  apiKeyExpanded: new Set(),
   templates: [],
   appDeployments: [],
   appRepos: [],
@@ -365,7 +367,7 @@ function parseRoute() {
   if (section === 'monitoring') section = 'overview'
   if (section === 'keys') section = 'api-keys'
   if (section === 'templates') section = 'server-types'
-  if (!['overview', 'servers', 'server-types', 'volumes', 'shares', 'routes', 'analytics', 'security', 'canary', 'actions', 'api-keys', 'traefik', 'docs', 'apps'].includes(section)) section = 'overview'
+  if (!['overview', 'servers', 'server-types', 'volumes', 'shares', 'routes', 'analytics', 'security', 'canary', 'actions', 'api-keys', 'ssh-keys', 'traefik', 'docs', 'apps'].includes(section)) section = 'overview'
   return { section, id: parts[2] || null }
 }
 
@@ -387,7 +389,7 @@ function updateNav() {
     if (isActive) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
-  const label = { overview: 'Overview', servers: 'Servers', apps: 'Apps', 'server-types': 'Server types', volumes: 'Volumes', shares: 'Shares', routes: 'Routes', analytics: 'Analytics', security: 'Security', canary: 'Canary', actions: 'Actions', 'api-keys': 'API keys', traefik: 'Traefik', docs: 'Docs' }[active] || 'Overview'
+  const label = { overview: 'Overview', servers: 'Servers', apps: 'Apps', 'ssh-keys': 'SSH keys', 'server-types': 'Server types', volumes: 'Volumes', shares: 'Shares', routes: 'Routes', analytics: 'Analytics', security: 'Security', canary: 'Canary', actions: 'Actions', 'api-keys': 'API keys', traefik: 'Traefik', docs: 'Docs' }[active] || 'Overview'
   document.title = `${label} · ${PRODUCT_NAME}`
 }
 
@@ -458,6 +460,9 @@ function renderShell() {
     case 'api-keys':
       renderApiKeys()
       break
+    case 'ssh-keys':
+      renderSshKeys()
+      break
     case 'traefik':
       renderTraefik()
       break
@@ -484,16 +489,17 @@ async function refreshStatic() {
       if (error.status === 404) return { repos: [], unavailable: true }
       throw error
     })
-    const [servers, volumes, actions, types, apps, images, keys, shareDefs, mountList, edgeRoutes, locations, apiKeys, templates, appDeployments, appRepos] = await Promise.all([
+    const [servers, volumes, actions, types, apps, images, keys, shareDefs, mountList, volumeMountList, edgeRoutes, locations, apiKeys, templates, appDeployments, appRepos] = await Promise.all([
       api('/servers?per_page=50'),
       api('/volumes?per_page=50'),
       api('/actions?per_page=50'),
       api('/server_types?per_page=50'),
       api('/apps?per_page=100'),
       api('/images?per_page=50'),
-      api('/ssh_keys?per_page=50'),
+      api('/ssh_keys?per_page=100'),
       adminJson('/admin/shares'),
       adminJson('/admin/share-mounts'),
+      adminJson('/admin/volume-mounts'),
       adminJson('/admin/routes'),
       api('/locations'),
       adminJson('/admin/api-keys'),
@@ -510,6 +516,7 @@ async function refreshStatic() {
     state.keys = keys.ssh_keys || []
     state.shares = shareDefs.shares || []
     state.mounts = mountList.mounts || []
+    state.volumeMounts = volumeMountList.volume_mounts || []
     state.routes = edgeRoutes.routes || []
     state.automaticRoutes = edgeRoutes.automatic || []
     state.locations = locations.locations || []
@@ -616,6 +623,9 @@ function updateCurrentView() {
       break
     case 'api-keys':
       updateApiKeys()
+      break
+    case 'ssh-keys':
+      updateSshKeys()
       break
     default:
       break
@@ -1195,8 +1205,39 @@ function renderServerDetail(id) {
       <section class="panel"><div class="panel-head"><h3>Server</h3></div><div id="detailMeta" class="kv"></div></section>
       <section class="panel"><div class="panel-head"><h3>Recent activity</h3><a class="act" href="/dashboard/actions" data-link>all actions</a></div><div id="detailSide"></div></section>
     </div>
+    <section class="panel" id="detailSshPanel">
+      <div class="panel-head">
+        <div><h3>SSH keys</h3><p>Authorize another server's public key so it can log in as root over SSH.</p></div>
+        <span class="small" id="detailSshStatus"></span>
+      </div>
+      <div id="detailSshKeys"></div>
+      <form id="serverSshKeyForm">
+        <div><label>Registered key</label><select name="ssh_key" id="serverSshKeySelect"><option value="">(choose a registered key)</option></select></div>
+        <div><label>Or paste a new public key</label><textarea name="public_key" rows="2" spellcheck="false" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... deployer@other-server"></textarea></div>
+        <div><label>Name for a new key (optional)</label><input name="name" maxlength="64" placeholder="deployer"></div>
+        <div class="wide row-actions"><button class="primary" type="submit">add key</button><span class="small">The guest is patched online when its agent answers; otherwise it is stopped and patched offline.</span></div>
+      </form>
+      <div class="err" id="serverSshKeyErr" style="display:none"></div>
+    </section>
+    <section class="panel" id="detailApiKeysPanel">
+      <div class="panel-head">
+        <div><h3>API keys</h3><p>Link user-role keys to this server and choose what each may do. Admin-role keys and the project token are operator credentials and always reach every server.</p></div>
+        <span class="small" id="detailApiKeysStatus"></span>
+      </div>
+      <div id="detailApiKeyLinks"></div>
+      <form id="serverApiKeyForm">
+        <div><label for="serverApiKeySelect">User-role API key</label><select name="api_key" id="serverApiKeySelect"><option value="">(choose a user-role API key)</option></select></div>
+        <div class="wide"><label>Permissions on this server</label><div class="perm-grid">${SERVER_KEY_PERMISSIONS.map(
+          (name) => `<label><input type="checkbox" name="${esc(name)}" ${name === 'read' ? 'checked' : ''}> ${esc(name)}</label>`
+        ).join('')}</div></div>
+        <div class="wide row-actions"><button class="primary" type="submit">associate key</button><span class="small">Restart covers power on, reboot, power cycle and reset. Shutdown covers shut down and power off. Read controls GET requests. A key that creates a server is linked automatically with all four permissions.</span></div>
+      </form>
+      <div class="err" id="serverApiKeyErr" style="display:none"></div>
+      <p class="hint">Read-only keys keep their GET-only scope even when more permissions are checked. Changes apply to the key's next request.</p>
+    </section>
     <section class="panel" id="detailAppPanel" style="display:none"></section>`
   bindFilters(view)
+  bindServerApiKeyForm()
   updateServerDetail()
 }
 
@@ -1335,6 +1376,8 @@ function updateServerDetail() {
       <span class="k">Network</span><span class="v">${esc(metrics.network?.reason || 'per-instance network unavailable')}</span>`
   }
 
+  renderServerSshKeys(server)
+  renderServerApiKeys(server)
   renderServerApp(server)
 
   const side = $('#detailSide')
@@ -1342,6 +1385,7 @@ function updateServerDetail() {
     const actionsForServer = state.actions.filter((action) => String(action.resources?.[0]?.id) === String(id)).slice(0, 5)
     const volumes = state.volumes.filter((volume) => String(volume.server) === String(id))
     const shares = (state.mounts || []).filter((mount) => String(mount.server) === String(id))
+    const volumeMounts = (state.volumeMounts || []).filter((mount) => String(mount.server) === String(id))
     side.innerHTML = `<div class="small" style="margin-bottom:.4rem">Actions</div>${
       actionsForServer.length
         ? `<ul class="watch-list">${actionsForServer
@@ -1359,9 +1403,127 @@ function updateServerDetail() {
     }
     <div class="small" style="margin:.8rem 0 .4rem">Host folders <a class="act" href="/dashboard/shares" data-link style="margin-left:.4rem">manage</a></div>${
       shares.length
-        ? `<ul class="watch-list">${shares.map((mount) => `<li><span class="name mono">${esc(mount.mount_point)} ← ${esc(mount.host_path)}</span><span class="small">${mount.readonly ? 'ro' : 'rw'}</span></li>`).join('')}</ul>`
+        ? `<ul class="watch-list">${shares.map((mount) => `<li><span class="name mono">${esc(mount.mount_point)} ← ${esc(mount.host_path)}</span><span class="small">${mount.readonly ? 'ro' : 'rw'}${mount.app_folder ? ` · app folder ${esc(mount.app_folder)}` : ''}</span></li>`).join('')}</ul>`
         : '<p class="small">No host folders shared. Add one from <a href="/dashboard/shares" data-link>Shares</a>.</p>'
+    }
+    <div class="small" style="margin:.8rem 0 .4rem">Volume folders <a class="act" href="/dashboard/shares" data-link style="margin-left:.4rem">manage</a></div>${
+      volumeMounts.length
+        ? `<ul class="watch-list">${volumeMounts.map((mount) => `<li><span class="name mono">${esc(mount.mount_point)} ← ${esc(mount.volume_name || `volume #${mount.volume}`)}</span><span class="small">${mount.readonly ? 'ro' : 'rw'}${mount.app_folder ? ` · app folder ${esc(mount.app_folder)}` : ''}</span></li>`).join('')}</ul>`
+        : '<p class="small">No volumes mapped to app folders.</p>'
     }`
+  }
+}
+
+function renderServerSshKeys(server) {
+  const panel = $('#detailSshPanel')
+  if (!panel) return
+  const staticServer = state.servers.find((item) => String(item.id) === String(server.id))
+  const edgeIp = staticServer?.public_net?.ipv4?.ip || ''
+  const status = $('#detailSshStatus')
+  if (status) {
+    status.innerHTML = server.ssh_public
+      ? `<span class="status running"><span class="dot"></span>public SSH</span>${edgeIp ? ` <span class="mono small">ssh -p ${esc(server.ssh_port || '')} root@${esc(edgeIp)}</span>` : ''}`
+      : `<span class="pill">host-local SSH</span> <span class="small">enroll a key to expose port ${esc(server.ssh_port || '—')} on the edge</span>`
+  }
+  const keys = Array.isArray(server.ssh_keys) ? server.ssh_keys : []
+  const list = $('#detailSshKeys')
+  if (list) {
+    list.innerHTML = keys.length
+      ? `<div class="table-wrap"><table>
+          <thead><tr><th>Name</th><th>Fingerprint</th><th>Public key</th><th></th></tr></thead>
+          <tbody>${keys
+            .map(
+              (key) => `<tr>
+                <td><strong>${esc(key.name || 'ssh key')}</strong>${key.registered === false ? ' <span class="pill">unregistered</span>' : ''}</td>
+                <td class="mono small">${esc(key.fingerprint || '—')}</td>
+                <td class="mono small" style="word-break:break-all">${esc(key.public_key || '')}</td>
+                <td><button class="act danger" type="button" data-server-ssh-key="${esc(key.fingerprint || key.public_key || '')}">remove</button></td>
+              </tr>`
+            )
+            .join('')}</tbody>
+        </table></div>`
+      : '<p class="small">No tenant keys are authorized on this server yet.</p>'
+  }
+  const select = $('#serverSshKeySelect')
+  if (select) {
+    const attached = new Set(keys.map((key) => key.fingerprint))
+    const available = (state.keys || []).filter((key) => !attached.has(key.fingerprint))
+    const current = select.value
+    select.innerHTML = `<option value="">(choose a registered key)</option>${available
+      .map(
+        (key) =>
+          `<option value="${esc(key.id)}">${esc(key.name)} · ${esc(String(key.fingerprint || '').slice(0, 18))}…</option>`
+      )
+      .join('')}`
+    if (current && available.some((key) => String(key.id) === String(current))) select.value = current
+  }
+  bindServerSshKeyForm(server.id)
+}
+
+function bindServerSshKeyForm(id) {
+  const form = $('#serverSshKeyForm')
+  if (!form || form.dataset.bound === '1') return
+  form.dataset.bound = '1'
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    showFormError('#serverSshKeyErr', null)
+    const data = new FormData(form)
+    const publicKey = String(data.get('public_key') || '').trim()
+    const keyId = String(data.get('ssh_key') || '').trim()
+    if (!publicKey && !keyId) {
+      showFormError('#serverSshKeyErr', new Error('Choose a registered key or paste a public key.'))
+      return
+    }
+    const body = publicKey
+      ? { public_key: publicKey, ...(String(data.get('name') || '').trim() ? { name: String(data.get('name')).trim() } : {}) }
+      : { ssh_key: keyId }
+    const button = form.querySelector('button[type="submit"]')
+    if (button) {
+      button.disabled = true
+      button.textContent = 'adding…'
+    }
+    try {
+      const result = await adminJson(`/admin/servers/${encodeURIComponent(id)}/ssh-keys`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+      if (result.restart_error) toast(`Key added, but the server did not restart: ${result.restart_error}`, 'error')
+      else toast('SSH key added', 'ok')
+      form.reset()
+      await refreshStatic()
+      await loadMonitoring()
+      updateCurrentView()
+    } catch (error) {
+      showFormError('#serverSshKeyErr', error)
+    } finally {
+      if (button) {
+        button.disabled = false
+        button.textContent = 'add key'
+      }
+    }
+  })
+}
+
+async function removeServerSshKey(id, identifier) {
+  const ok = await confirmAction({
+    title: 'Remove SSH key',
+    message: 'Remove this key from the server? Authorized_keys is updated immediately and the seed stops enrolling it.',
+    confirmLabel: 'Remove key',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    const result = await adminJson(
+      `/admin/servers/${encodeURIComponent(id)}/ssh-keys/${encodeURIComponent(identifier)}`,
+      { method: 'DELETE' }
+    )
+    if (result.restart_error) toast(`Key removed, but the server did not restart: ${result.restart_error}`, 'error')
+    else toast('SSH key removed', 'ok')
+    await refreshStatic()
+    await loadMonitoring()
+    updateCurrentView()
+  } catch (error) {
+    toastError(error)
   }
 }
 
@@ -1378,6 +1540,146 @@ function deploymentHtml(deployment) {
     ${usage ? `<pre class="app-output mono">${esc(usage)}</pre>` : '<p class="small">No usage output yet.</p>'}
     <h4>Installer log</h4>
     ${output ? `<pre class="app-output mono">${esc(output)}</pre>` : '<p class="small">No installer output yet.</p>'}`
+}
+
+function syncServerApiKeyFormScope() {
+  const form = $('#serverApiKeyForm')
+  if (!form) return
+  const select = form.querySelector('[name="api_key"]')
+  const key = (state.apiKeys || []).find((item) => String(item.id) === String(select?.value || ''))
+  const readOnly = key?.scope === 'read'
+  for (const name of ['restart', 'shutdown', 'delete']) {
+    const input = form.querySelector(`[name="${name}"]`)
+    if (!input) continue
+    input.disabled = Boolean(readOnly)
+    if (readOnly) input.checked = false
+  }
+}
+
+function renderServerApiKeys(server) {
+  const panel = $('#detailApiKeysPanel')
+  if (!panel) return
+  const serverId = String(server.id)
+  const keys = (state.apiKeys || []).filter((key) => key.role !== 'admin')
+  const linked = []
+  for (const key of keys) {
+    const link = (key.servers || []).find((item) => String(item.id) === serverId)
+    if (link) linked.push({ key, permissions: link.permissions || {} })
+  }
+  const linkedIds = new Set(linked.map((item) => String(item.key.id)))
+  const available = keys.filter((key) => key.active && !linkedIds.has(String(key.id)))
+  const status = $('#detailApiKeysStatus')
+  if (status) status.textContent = linked.length ? `${linked.length} linked` : 'none linked'
+  const host = $('#detailApiKeyLinks')
+  if (host) {
+    host.innerHTML = linked.length
+      ? linked
+          .map(({ key, permissions }) => {
+            const readOnly = key.scope === 'read'
+            const locked = !key.active
+            return `<div class="key-link-row" data-key-row="${esc(key.id)}">
+              <div class="key-link-main"><strong>${esc(key.name)}</strong> <span class="small mono">${esc(key.token_prefix)}… · ${key.scope === 'read' ? 'read-only' : 'read-write'}${locked ? ' · revoked' : ''}</span></div>
+              <div class="perm-grid">${SERVER_KEY_PERMISSIONS.map(
+                (name) =>
+                  `<label><input type="checkbox" data-server-key-perm="${esc(name)}" data-key-id="${esc(key.id)}" ${permissions[name] ? 'checked' : ''} ${locked || (readOnly && name !== 'read') ? 'disabled' : ''}> ${esc(name)}</label>`
+              ).join('')}</div>
+              <button class="act danger" type="button" data-server-key-unlink="${esc(key.id)}">unlink</button>
+            </div>`
+          })
+          .join('')
+      : '<p class="small">No user-role API keys are linked to this server. Choose a key below to give it access.</p>'
+  }
+  const select = $('#serverApiKeySelect')
+  if (select) {
+    const previous = select.value
+    select.innerHTML = `<option value="">${available.length ? '(choose a user-role API key)' : '(no unlinked user-role API keys — create one on the API keys page)'}</option>${available
+      .map(
+        (key) =>
+          `<option value="${esc(key.id)}">${esc(key.name)} · ${esc(key.token_prefix)}… · ${key.scope === 'read' ? 'read-only' : 'read-write'}</option>`
+      )
+      .join('')}`
+    select.disabled = !available.length
+    if (previous && available.some((key) => String(key.id) === previous)) select.value = previous
+  }
+  syncServerApiKeyFormScope()
+}
+
+function bindServerApiKeyForm() {
+  const form = $('#serverApiKeyForm')
+  if (!form) return
+  form.querySelector('[name="api_key"]')?.addEventListener('change', syncServerApiKeyFormScope)
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    showFormError('#serverApiKeyErr', null)
+    const data = new FormData(form)
+    const keyId = String(data.get('api_key') || '')
+    if (!keyId) {
+      showFormError('#serverApiKeyErr', new Error('Choose a user-role API key first.'))
+      return
+    }
+    const permissions = Object.fromEntries(SERVER_KEY_PERMISSIONS.map((name) => [name, Boolean(data.get(name))]))
+    const serverId = state.route.id || state.monitoring.server?.server?.id
+    try {
+      await adminJson(`/admin/servers/${encodeURIComponent(serverId)}/api-keys`, {
+        method: 'POST',
+        body: JSON.stringify({ api_key_id: Number(keyId), permissions }),
+      })
+      await refreshStatic()
+      updateServerDetail()
+      toast('API key linked to the server', 'ok')
+    } catch (error) {
+      showFormError('#serverApiKeyErr', error)
+    }
+  })
+}
+
+async function saveServerApiKeyPermissions(keyId, permissions) {
+  const serverId = state.route.id || state.monitoring.server?.server?.id
+  try {
+    await adminJson(
+      `/admin/servers/${encodeURIComponent(serverId)}/api-keys/${encodeURIComponent(keyId)}`,
+      { method: 'PUT', body: JSON.stringify({ permissions }) }
+    )
+    await refreshStatic()
+    updateServerDetail()
+  } catch (error) {
+    toastError(error)
+    updateServerDetail()
+  }
+}
+
+async function unlinkServerApiKey(keyId) {
+  const key = (state.apiKeys || []).find((item) => String(item.id) === String(keyId))
+  const serverId = state.route.id || state.monitoring.server?.server?.id
+  const ok = await confirmAction({
+    title: 'Unlink API key',
+    message: `Remove ${key?.name || `key #${keyId}`} from this server? The key will receive 404 for the server on its next request.`,
+    confirmLabel: 'Unlink key',
+  })
+  if (!ok) return
+  try {
+    await adminJson(
+      `/admin/servers/${encodeURIComponent(serverId)}/api-keys/${encodeURIComponent(keyId)}`,
+      { method: 'DELETE' }
+    )
+    await refreshStatic()
+    updateServerDetail()
+    toast('API key unlinked from the server', 'ok')
+  } catch (error) {
+    toastError(error)
+  }
+}
+
+function onServerApiKeyChange(event) {
+  const input = event.target.closest('[data-server-key-perm]')
+  if (!input) return
+  const row = input.closest('[data-key-row]')
+  if (!row) return
+  const permissions = {}
+  for (const name of SERVER_KEY_PERMISSIONS) {
+    permissions[name] = Boolean(row.querySelector(`[data-server-key-perm="${name}"]`)?.checked)
+  }
+  void saveServerApiKeyPermissions(input.dataset.keyId, permissions)
 }
 
 function renderServerApp(server) {
@@ -1460,6 +1762,7 @@ function appCardHtml(app) {
     </div>
     <p>${esc(app.description || '')}</p>
     ${tags}
+    ${Array.isArray(app.folders) && app.folders.length ? `<div class="small"><strong>Persistent folders:</strong> ${app.folders.map((folder) => `<span class="mono">${esc(folder.path)}</span>${folder.description ? ` <span>(${esc(folder.description)})</span>` : ''}`).join(' · ')}</div>` : ''}
     <div class="small mono">${esc(app.id)}${app.version ? ` · v${esc(app.version)}` : ''}${app.image_name ? ` · ${esc(app.image_name)}` : ''}${app.port ? ` · port ${esc(app.port)}` : ' · no web port'}${app.defaults ? ` · ${esc(app.defaults.cpus)} vCPU / ${esc(app.defaults.memory)} GB / ${esc(app.defaults.disk)} GB` : ''}${app.builtin ? ' · repository' : ' · custom'}</div>
     <div class="app-card-foot row-actions">
       <a class="act" href="/dashboard/servers?app=${encodeURIComponent(app.id)}" data-link>create server</a>
@@ -1675,6 +1978,8 @@ function renderApps() {
         <div><label>Tags (comma separated)</label><input name="tags" placeholder="cms, blog, website" maxlength="240"></div>
         <div><label>Logo URL</label><input name="logo_url" placeholder="https://example.com/logo.svg" maxlength="500"></div>
         <div class="wide"><label>Description</label><input name="description" placeholder="What this app deploys" maxlength="500"></div>
+        <div class="wide"><label>Persistent folders (JSON array)</label><textarea name="folders" class="script-editor" style="min-height:7rem" placeholder='[{&quot;id&quot;:&quot;data&quot;,&quot;path&quot;:&quot;/opt/my-app/data&quot;,&quot;description&quot;:&quot;Application data&quot;}]'></textarea></div>
+        <div class="wide small">Folders the app can persist. Each entry needs a unique <code>id</code> and an absolute <code>path</code>; a server volume or host share can be mapped to these paths. The installer should write important data to them.</div>
         <div class="wide"><label>Installer script (shell body)</label><textarea name="script" class="script-editor" placeholder="apt-get update&#10;apt-get install -y nginx&#10;...&#10;cat > &quot;$USAGE_FILE&quot; <<EOF&#10;URL: https://$CJ_HOSTNAME/&#10;EOF" required></textarea></div>
         <div class="wide small">Runs as root on first boot. Available variables: <code>$CJ_HOSTNAME</code>, <code>$CJ_APP_ID</code>, <code>$CJ_APP_VERSION</code>, <code>$APP_DIR</code>, <code>$STATE_FILE</code>, <code>$USAGE_FILE</code>, <code>$LOG_FILE</code>. Write the connection details to <code>$USAGE_FILE</code>.</div>
         <div class="wide row-actions">
@@ -1708,6 +2013,16 @@ function bindAppForm() {
     showFormError('#appErr', null)
     showFormOk('#appOk', null)
     const data = new FormData(form)
+    const foldersRaw = String(data.get('folders') || '').trim()
+    let folders = []
+    if (foldersRaw) {
+      try {
+        folders = JSON.parse(foldersRaw)
+      } catch (error) {
+        showFormError('#appErr', new Error(`folders must be a JSON array: ${error.message}`))
+        return
+      }
+    }
     const body = {
       name: String(data.get('name') || '').trim(),
       category: String(data.get('category') || '').trim() || 'Custom',
@@ -1723,6 +2038,7 @@ function bindAppForm() {
         .map((tag) => tag.trim())
         .filter(Boolean),
       logo_url: String(data.get('logo_url') || '').trim(),
+      folders,
       script: String(data.get('script') || ''),
     }
     const portRaw = String(data.get('port') || '').trim()
@@ -1920,6 +2236,7 @@ async function editApp(id) {
     setValue('tags', Array.isArray(app.tags) ? app.tags.join(', ') : '')
     setValue('logo_url', app.logo_url || '')
     setValue('description', app.description || '')
+    setValue('folders', JSON.stringify(Array.isArray(app.folders) ? app.folders : [], null, 2))
     setValue('script', app.script || '')
     $('#appFormTitle').textContent = `Edit app ${app.name}`
     $('#appSubmit').textContent = 'Save app'
@@ -2403,8 +2720,9 @@ function renderShares() {
         <div><label>Server</label><select name="server">${serverOptions}</select></div>
         <div><label>Share</label><select name="share">${shareOptions}</select></div>
         <div><label>Subfolder</label><input name="subpath" placeholder="project-a"></div>
+        <div><label>App folder (optional)</label><select name="app_folder" id="shareMountFolder"><option value="">(choose a guest path below)</option></select></div>
         <div><label>Guest path</label><input name="mount_point" placeholder="/project-a" required></div>
-        <div><label>Mode</label><select name="readonly"><option value="true">read-only</option><option value="false">read-write</option></select></div>
+        <div><label>Mode</label><select name="readonly"><option value="false">read-write</option><option value="true">read-only</option></select></div>
         <div><label>Mount tag</label><input name="tag" placeholder="auto"></div>
         <div class="wide row-actions"><button class="primary" type="submit">Mount share</button><label style="display:flex;align-items:center;gap:.4rem;font-size:13px;color:var(--muted)"><input type="checkbox" name="create" style="width:auto"> create subfolder</label></div>
       </form>
@@ -2415,6 +2733,25 @@ function renderShares() {
         <tbody id="mountRows"></tbody>
       </table></div>
       <div class="empty" id="mountEmpty" style="display:none"></div>
+    </section>
+    <section class="panel">
+      <h2>Mount block volume on an app folder</h2>
+      <p class="hint" style="margin-top:0">Attach a volume to a server first, then map it to one of the folders the app declares (<code>app.json</code> <code>folders</code>). The volume is formatted as ext4 on first use and mounted in the guest. Adding or removing a mapping restarts that server.</p>
+      <form id="volumeMountForm">
+        <div><label>Server</label><select name="server" id="volumeMountServer">${serverOptions}</select></div>
+        <div><label>Volume</label><select name="volume" id="volumeMountVolume">${(state.volumes || []).map((volume) => `<option value="${esc(volume.id)}">${esc(volume.name)} · ${esc(volume.size)} GB${volume.server ? ` · server #${esc(volume.server)}` : ' · unattached'}</option>`).join('') || '<option value="">(no volumes)</option>'}</select></div>
+        <div><label>App folder</label><select name="app_folder" id="volumeMountFolder"><option value="">(choose below)</option></select></div>
+        <div><label>Guest path (optional)</label><input name="mount_point" placeholder="app folder path"></div>
+        <div><label>Mode</label><select name="readonly"><option value="false">read-write</option><option value="true">read-only</option></select></div>
+        <div class="wide row-actions"><button class="primary" type="submit">Map volume</button></div>
+      </form>
+      <div class="err" id="volumeMountErr" style="display:none"></div>
+      <div class="ok" id="volumeMountOk" style="display:none"></div>
+      <div class="table-wrap" style="margin-top:1rem"><table>
+        <thead><tr><th>ID</th><th>Server</th><th>Volume</th><th>App folder</th><th>Guest path</th><th>Mode</th><th></th></tr></thead>
+        <tbody id="volumeMountRows"></tbody>
+      </table></div>
+      <div class="empty" id="volumeMountEmpty" style="display:none"></div>
     </section>`
   bindShareForms()
   updateShares()
@@ -2457,6 +2794,59 @@ function updateShares() {
       empty.style.display = mounts.length ? 'none' : 'block'
       empty.textContent = defs.length ? 'No mounts yet.' : 'Create a host share first, then mount it.'
     }
+  }
+  const volumeBody = $('#volumeMountRows')
+  if (volumeBody) {
+    const volumeMounts = state.volumeMounts || []
+    volumeBody.innerHTML = volumeMounts.map((mount) => `<tr>
+      <td class="mono">${esc(mount.id)}</td>
+      <td>${esc(mount.server_name)} <span class="small">#${esc(mount.server)}</span></td>
+      <td>${esc(mount.volume_name || `#${mount.volume}`)}</td>
+      <td class="mono">${esc(mount.app_folder || '—')}</td>
+      <td class="mono">${esc(mount.mount_point)}</td>
+      <td>${mount.readonly ? 'ro' : 'rw'}</td>
+      <td><button class="act danger" type="button" data-volume-mount="${esc(mount.id)}">remove</button></td>
+    </tr>`).join('')
+    const empty = $('#volumeMountEmpty')
+    if (empty) {
+      empty.style.display = volumeMounts.length ? 'none' : 'block'
+      empty.textContent = 'No volumes mapped to app folders.'
+    }
+  }
+  syncMountFolderOptions()
+}
+
+function appFoldersOfServer(serverId) {
+  const server = (state.servers || []).find((item) => String(item.id) === String(serverId))
+  const folders = server?.app?.folders
+  return Array.isArray(folders) ? folders : []
+}
+
+function syncMountFolderOptions() {
+  const shareForm = $('#shareMountForm')
+  if (shareForm) {
+    const serverId = shareForm.querySelector('[name="server"]')?.value || ''
+    const folderSelect = shareForm.querySelector('[name="app_folder"]')
+    if (folderSelect) {
+      const current = folderSelect.value
+      const folders = appFoldersOfServer(serverId)
+      folderSelect.innerHTML = `<option value="">(choose a guest path below)</option>${folders
+        .map((folder) => `<option value="${esc(folder.id)}">${esc(folder.id)} — ${esc(folder.path)}${folder.description ? ` · ${esc(folder.description)}` : ''}</option>`)
+        .join('')}`
+      if (folders.some((folder) => folder.id === current)) folderSelect.value = current
+      else folderSelect.value = ''
+    }
+  }
+  const volumeServer = $('#volumeMountServer')
+  const volumeFolder = $('#volumeMountFolder')
+  if (volumeServer && volumeFolder) {
+    const current = volumeFolder.value
+    const folders = appFoldersOfServer(volumeServer.value)
+    volumeFolder.innerHTML = `<option value="">(choose a guest path)</option>${folders
+      .map((folder) => `<option value="${esc(folder.id)}">${esc(folder.id)} — ${esc(folder.path)}${folder.description ? ` · ${esc(folder.description)}` : ''}</option>`)
+      .join('')}`
+    if (folders.some((folder) => folder.id === current)) volumeFolder.value = current
+    else volumeFolder.value = ''
   }
 }
 
@@ -5336,14 +5726,14 @@ function renderApiKeys() {
       <div>
         <p class="kicker">API keys</p>
         <h2>Service credentials</h2>
-        <p class="lede">Named Bearer tokens for other services. Read-write keys can create servers and volumes; read-only keys can only make GET requests. The token is shown once, then only its prefix is stored.</p>
+        <p class="lede">Named Bearer tokens for other services. A <strong>user</strong> key can only manage the servers linked to it, with read, restart, shutdown and delete granted per server. Servers it creates are linked automatically. A <strong>read-only</strong> key can only make GET requests. The token is shown once, then only its prefix is stored.</p>
       </div>
       <div class="view-actions"><button class="act" type="button" data-refresh>refresh</button></div>
     </div>
     <div id="keysNotice"></div>
     <section class="panel">
       <div class="panel-head">
-        <div><h3>Keys</h3><p>The install-time project token in <code>cloud/var/token</code> is not listed here and keeps full access.</p></div>
+        <div><h3>Keys</h3><p>User-role keys are limited to their linked servers. Admin-role keys are operator credentials and reach every server. The install-time project token in <code>cloud/var/token</code> is not listed here and keeps full access.</p></div>
         <span class="small" id="keyCount"></span>
       </div>
       <div class="filter-bar">
@@ -5359,7 +5749,7 @@ function renderApiKeys() {
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>ID</th><th>Name</th><th>Prefix</th><th>Role</th><th>Scope</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>ID</th><th>Name</th><th>Prefix</th><th>Role</th><th>Scope</th><th>Servers</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead>
           <tbody id="keyRows"></tbody>
         </table>
       </div>
@@ -5369,7 +5759,7 @@ function renderApiKeys() {
       <h2>Create API key</h2>
       <form id="apiKeyForm">
         <div><label>Name</label><input name="name" placeholder="ci-deployer" maxlength="64" required></div>
-        <div><label>Role</label><select name="role"><option value="user">user — API only (/v1)</option><option value="admin">admin — API plus host shares and admin endpoints</option></select></div>
+        <div><label>Role</label><select name="role"><option value="user">user — linked servers only, per-server permissions</option><option value="admin">admin — operator endpoints, every server</option></select></div>
         <div><label>Scope</label><select name="scope"><option value="write">read-write — create servers, volumes and SSH keys</option><option value="read">read-only — GET only</option></select></div>
         <div class="wide row-actions"><button class="primary" type="submit">Create key</button><span class="small">the token is shown exactly once</span></div>
       </form>
@@ -5381,18 +5771,53 @@ function renderApiKeys() {
   updateApiKeys()
 }
 
+const SERVER_KEY_PERMISSIONS = ['read', 'restart', 'shutdown', 'delete']
+
+function serverKeyPermissionPills(permissions) {
+  const granted = permissions || {}
+  return SERVER_KEY_PERMISSIONS.map(
+    (name) =>
+      `<span class="pill perm-pill${granted[name] ? ' granted' : ''}">${esc(name)}</span>`
+  ).join('')
+}
+
+function apiKeyServersDetail(key) {
+  const servers = Array.isArray(key.servers) ? key.servers : []
+  const operator = key.role === 'admin'
+  const note = operator
+    ? '<p class="small">Admin-role key: operator credential. It can manage every server; the links below do not restrict it.</p>'
+    : ''
+  if (!servers.length) {
+    return `${note}<p class="small">${operator ? 'No linked servers.' : 'No servers linked. Open a server and use its API keys panel to link this key.'}</p>`
+  }
+  return `${note}<div class="key-servers-list">${servers
+    .map(
+      (server) => `<div class="key-server-row">
+        <div><a href="/dashboard/servers/${esc(server.id)}" data-link><strong>${esc(server.name)}</strong></a> <span class="small mono">#${esc(server.id)} · ${esc(server.hostname || '')}</span></div>
+        <div class="row-actions">${serverKeyPermissionPills(server.permissions)}</div>
+      </div>`
+    )
+    .join('')}</div>`
+}
+
 function apiKeyRow(key) {
   const revoked = Boolean(key.revoked_at)
+  const expanded = state.apiKeyExpanded.has(String(key.id))
+  const servers = Array.isArray(key.servers) ? key.servers : []
   return `<tr>
     <td class="mono">${esc(key.id)}</td>
     <td><strong>${esc(key.name)}</strong></td>
     <td class="mono">${esc(key.token_prefix)}…</td>
     <td><span class="pill">${key.role === 'admin' ? 'admin' : 'user'}</span></td>
     <td>${key.scope === 'read' ? 'read-only' : 'read-write'}</td>
+    <td><button class="act key-servers-toggle" type="button" data-api-key-expand="${esc(key.id)}" aria-expanded="${expanded}" aria-controls="keyServers-${esc(key.id)}" title="Show linked servers and permissions">${key.role === 'admin' ? 'all' : `${servers.length} server${servers.length === 1 ? '' : 's'}`} <span class="chev" aria-hidden="true">▾</span></button></td>
     <td class="small">${esc(formatCreated(key.created))}</td>
     <td class="small">${key.last_used_at ? esc(formatCreated(key.last_used_at)) : '<span class="muted">never</span>'}</td>
     <td><span class="status ${revoked ? 'error' : 'running'}"><span class="dot"></span>${revoked ? 'revoked' : 'active'}</span></td>
     <td>${revoked ? '' : `<button class="act danger" type="button" data-api-key-action="revoke" data-id="${esc(key.id)}">revoke</button>`}</td>
+  </tr>
+  <tr class="key-servers-row" id="keyServers-${esc(key.id)}" ${expanded ? '' : 'hidden'}>
+    <td colspan="10">${apiKeyServersDetail(key)}</td>
   </tr>`
 }
 
@@ -5404,7 +5829,7 @@ function updateApiKeys() {
   const keys = (state.apiKeys || []).filter((key) => {
     if (status === 'active' && key.revoked_at) return false
     if (status === 'revoked' && !key.revoked_at) return false
-    if (query && !`${key.id} ${key.name} ${key.token_prefix}`.toLowerCase().includes(query)) return false
+    if (query && !`${key.id} ${key.name} ${key.token_prefix} ${(key.servers || []).map((server) => server.name).join(' ')}`.toLowerCase().includes(query)) return false
     return true
   })
   const body = $('#keyRows')
@@ -5440,7 +5865,8 @@ function bindApiKeyForm() {
         `<p class="small">Role: <strong>${esc(result.api_key.role || 'user')}</strong> · scope: <strong>${result.api_key.scope === 'read' ? 'read-only' : 'read-write'}</strong> · prefix <code>${esc(result.api_key.token_prefix)}…</code></p>
          <div class="secret" id="newKeyToken">${esc(result.token)}</div>
          <div class="row-actions"><button class="act" type="button" data-copy-token>copy token</button></div>
-         <p class="small">Store it now. The server keeps only a hash, so this token cannot be shown again. Use it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>`
+         <p class="small">Store it now. The server keeps only a hash, so this token cannot be shown again. Use it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+         <p class="small">${result.api_key.role === 'admin' ? 'Admin keys are operator credentials and can manage every server.' : 'This key has no servers yet. Open a server\'s detail page to link it and choose read, restart, shutdown and delete; servers it creates are linked automatically.'}</p>`
       )
       form.reset()
       await refreshStatic()
@@ -5462,6 +5888,122 @@ async function revokeApiKey(id) {
     await adminJson(`/admin/api-keys/${id}`, { method: 'DELETE' })
     await refreshStatic()
     updateApiKeys()
+  } catch (error) {
+    toastError(error)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// SSH keys
+// ---------------------------------------------------------------------------
+
+function renderSshKeys() {
+  const view = $('#view')
+  view.innerHTML = `<div class="view-head">
+      <div>
+        <p class="kicker">SSH keys</p>
+        <h2>Public keys for server access</h2>
+        <p class="lede">Register a public key here, then select it when creating a server or add it to an existing server. A server with an enrolled key exposes its SSH port on the edge address so other servers can connect with that key.</p>
+      </div>
+      <div class="view-actions"><button class="act" type="button" data-refresh>refresh</button></div>
+    </div>
+    <div id="sshKeysNotice"></div>
+    <section class="panel">
+      <div class="panel-head">
+        <div><h3>Registered keys</h3><p>Project-wide catalog. Deleting a key here does not remove it from servers that already enrolled it.</p></div>
+        <span class="small" id="sshKeyCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Name</th><th>Fingerprint</th><th>Public key</th><th>Created</th><th></th></tr></thead>
+          <tbody id="sshKeyRows"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="sshKeyEmpty" style="display:none"></div>
+    </section>
+    <section class="panel">
+      <h2>Register public key</h2>
+      <form id="sshKeyForm">
+        <div><label>Name</label><input name="name" placeholder="deployer" maxlength="64" required></div>
+        <div class="wide"><label>Public key</label><textarea name="public_key" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... deployer@other-server" required></textarea></div>
+        <div class="wide row-actions"><button class="primary" type="submit">register key</button><span class="small">OpenSSH format: type, base64 key and an optional comment</span></div>
+      </form>
+      <div class="err" id="sshKeyErr" style="display:none"></div>
+      <p class="hint">To let one server reach another, register the client server's public key (for example <code>/root/.ssh/id_ed25519.pub</code>), then add it to the target server's SSH keys panel.</p>
+    </section>`
+  bindSshKeyForm()
+  updateSshKeys()
+}
+
+function sshKeyRow(key) {
+  const labels = key.labels && Object.keys(key.labels).length
+    ? Object.entries(key.labels).map(([name, value]) => `${name}=${value}`).join(', ')
+    : ''
+  return `<tr>
+    <td class="mono">${esc(key.id)}</td>
+    <td><strong>${esc(key.name)}</strong>${labels ? `<div class="small mono">${esc(labels)}</div>` : ''}</td>
+    <td class="mono small">${esc(key.fingerprint)}</td>
+    <td class="mono small" style="word-break:break-all">${esc(key.public_key)}</td>
+    <td class="small">${esc(formatCreated(key.created))}</td>
+    <td><button class="act danger" type="button" data-ssh-key-delete="${esc(key.id)}">unregister</button></td>
+  </tr>`
+}
+
+function updateSshKeys() {
+  const notice = $('#sshKeysNotice')
+  if (notice) notice.innerHTML = ''
+  const keys = state.keys || []
+  const body = $('#sshKeyRows')
+  if (!body) return
+  body.innerHTML = keys.map(sshKeyRow).join('')
+  const empty = $('#sshKeyEmpty')
+  if (empty) {
+    empty.style.display = keys.length ? 'none' : 'block'
+    empty.textContent = 'No SSH keys registered yet. Register one below to attach it to a server.'
+  }
+  const count = $('#sshKeyCount')
+  if (count) count.textContent = `${keys.length} key${keys.length === 1 ? '' : 's'}`
+}
+
+function bindSshKeyForm() {
+  const form = $('#sshKeyForm')
+  if (!form) return
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    showFormError('#sshKeyErr', null)
+    const data = new FormData(form)
+    try {
+      await api('/ssh_keys', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: String(data.get('name') || '').trim(),
+          public_key: String(data.get('public_key') || '').trim(),
+        }),
+      })
+      form.reset()
+      await refreshStatic()
+      updateSshKeys()
+      toast('SSH key registered', 'ok')
+    } catch (error) {
+      showFormError('#sshKeyErr', error)
+    }
+  })
+}
+
+async function unregisterSshKey(id) {
+  const key = (state.keys || []).find((entry) => String(entry.id) === String(id))
+  const ok = await confirmAction({
+    title: 'Unregister SSH key',
+    message: `Unregister ${key?.name || `key #${id}`}? Servers that already enrolled this key keep it until you remove it from their SSH keys panel.`,
+    confirmLabel: 'Unregister key',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    await api(`/ssh_keys/${id}`, { method: 'DELETE' })
+    await refreshStatic()
+    updateSshKeys()
+    toast('SSH key unregistered', 'ok')
   } catch (error) {
     toastError(error)
   }
@@ -5685,19 +6227,27 @@ function bindShareForms() {
   }
   const mountForm = $('#shareMountForm')
   if (mountForm) {
+    const serverSelect = mountForm.querySelector('[name="server"]')
+    const folderSelect = mountForm.querySelector('[name="app_folder"]')
+    serverSelect?.addEventListener('change', syncMountFolderOptions)
+    folderSelect?.addEventListener('change', () => {
+      const folder = appFoldersOfServer(serverSelect?.value).find((item) => item.id === folderSelect.value)
+      if (folder) mountForm.querySelector('[name="mount_point"]').value = folder.path
+    })
     mountForm.addEventListener('submit', async (event) => {
       event.preventDefault()
       showFormError('#mountErr', null)
       showFormOk('#mountOk', null)
       const data = new FormData(mountForm)
       try {
+        const appFolder = String(data.get('app_folder') || '').trim()
         const result = await adminJson('/admin/share-mounts', {
           method: 'POST',
           body: JSON.stringify({
             server: Number(data.get('server')),
             share: Number(data.get('share')),
             subpath: String(data.get('subpath') || '').trim(),
-            mount_point: String(data.get('mount_point') || '').trim(),
+            ...(appFolder ? { app_folder: appFolder } : { mount_point: String(data.get('mount_point') || '').trim() }),
             readonly: String(data.get('readonly')) === 'true',
             tag: String(data.get('tag') || '').trim(),
             create: data.get('create') === 'on',
@@ -5709,6 +6259,42 @@ function bindShareForms() {
         updateShares()
       } catch (error) {
         showFormError('#mountErr', error)
+      }
+    })
+  }
+  const volumeForm = $('#volumeMountForm')
+  if (volumeForm) {
+    const serverSelect = volumeForm.querySelector('[name="server"]')
+    const folderSelect = volumeForm.querySelector('[name="app_folder"]')
+    serverSelect?.addEventListener('change', syncMountFolderOptions)
+    folderSelect?.addEventListener('change', () => {
+      const folder = appFoldersOfServer(serverSelect?.value).find((item) => item.id === folderSelect.value)
+      if (folder) volumeForm.querySelector('[name="mount_point"]').value = folder.path
+    })
+    volumeForm.addEventListener('submit', async (event) => {
+      event.preventDefault()
+      showFormError('#volumeMountErr', null)
+      showFormOk('#volumeMountOk', null)
+      const data = new FormData(volumeForm)
+      const appFolder = String(data.get('app_folder') || '').trim()
+      const mountPoint = String(data.get('mount_point') || '').trim()
+      try {
+        const result = await adminJson('/admin/volume-mounts', {
+          method: 'POST',
+          body: JSON.stringify({
+            server: Number(data.get('server')),
+            volume: Number(data.get('volume')),
+            ...(appFolder ? { app_folder: appFolder } : {}),
+            ...(mountPoint ? { mount_point: mountPoint } : {}),
+            readonly: String(data.get('readonly')) === 'true',
+          }),
+        })
+        showFormOk('#volumeMountOk', `Volume mount #${result.volume_mount.id} added at ${result.volume_mount.mount_point}${result.restart_required ? ' (server was off; applied on next boot)' : '; the server is restarting'}.`)
+        volumeForm.reset()
+        await refreshStatic()
+        updateShares()
+      } catch (error) {
+        showFormError('#volumeMountErr', error)
       }
     })
   }
@@ -5747,6 +6333,23 @@ async function deleteShareMount(id) {
   try {
     const result = await adminJson(`/admin/share-mounts/${id}`, { method: 'DELETE' })
     if (result?.action) toast(`Mount removed; server #${result.action.resources[0].id} is restarting.`, 'ok')
+    await refreshStatic()
+    updateShares()
+  } catch (error) {
+    toastError(error)
+  }
+}
+
+async function deleteVolumeMount(id) {
+  const ok = await confirmAction({
+    title: 'Remove volume folder mapping',
+    message: 'Remove this volume mapping? The server will restart if it is running. Data on the volume is kept.',
+    confirmLabel: 'Remove mapping',
+  })
+  if (!ok) return
+  try {
+    const result = await adminJson(`/admin/volume-mounts/${id}`, { method: 'DELETE' })
+    if (result?.action) toast(`Volume mapping removed; server #${result.action.resources[0].id} is restarting.`, 'ok')
     await refreshStatic()
     updateShares()
   } catch (error) {
@@ -6734,6 +7337,14 @@ function onClick(event) {
     resizeServer(resizeButton.dataset.serverResize)
     return
   }
+  const serverSshKeyButton = event.target.closest('[data-server-ssh-key]')
+  if (serverSshKeyButton) {
+    event.preventDefault()
+    event.stopPropagation()
+    const id = state.route.id || state.monitoring.server?.server?.id
+    if (id) removeServerSshKey(id, serverSshKeyButton.dataset.serverSshKey)
+    return
+  }
   const serverButton = event.target.closest('[data-server-action]')
   if (serverButton) {
     event.stopPropagation()
@@ -6754,6 +7365,11 @@ function onClick(event) {
   const mountButton = event.target.closest('[data-mount]')
   if (mountButton) {
     deleteShareMount(mountButton.dataset.mount)
+    return
+  }
+  const volumeMountButton = event.target.closest('[data-volume-mount]')
+  if (volumeMountButton) {
+    deleteVolumeMount(volumeMountButton.dataset.volumeMount)
     return
   }
   const routeEdit = event.target.closest('[data-route-edit]')
@@ -6811,9 +7427,32 @@ function onClick(event) {
     void removeApp(appDelete.dataset.appDelete)
     return
   }
+  const keyExpand = event.target.closest('[data-api-key-expand]')
+  if (keyExpand) {
+    const id = String(keyExpand.dataset.apiKeyExpand)
+    const row = document.getElementById(`keyServers-${id}`)
+    const open = !state.apiKeyExpanded.has(id)
+    if (open) state.apiKeyExpanded.add(id)
+    else state.apiKeyExpanded.delete(id)
+    keyExpand.setAttribute('aria-expanded', String(open))
+    if (row) row.hidden = !open
+    return
+  }
+  const serverKeyUnlink = event.target.closest('[data-server-key-unlink]')
+  if (serverKeyUnlink) {
+    event.preventDefault()
+    event.stopPropagation()
+    void unlinkServerApiKey(serverKeyUnlink.dataset.serverKeyUnlink)
+    return
+  }
   const keyButton = event.target.closest('[data-api-key-action]')
   if (keyButton) {
     revokeApiKey(keyButton.dataset.id)
+    return
+  }
+  const sshKeyButton = event.target.closest('[data-ssh-key-delete]')
+  if (sshKeyButton) {
+    unregisterSshKey(sshKeyButton.dataset.sshKeyDelete)
     return
   }
   const copyButton = event.target.closest('[data-copy-token]')
@@ -6944,6 +7583,7 @@ function onSecurityChange(event) {
 }
 
 document.addEventListener('change', onSecurityChange)
+document.addEventListener('change', onServerApiKeyChange)
 
 function startPolling() {
   if (state.pollTimer) return

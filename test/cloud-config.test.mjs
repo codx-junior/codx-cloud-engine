@@ -50,6 +50,7 @@ function baseEnv(dataDir, port, localPort, denyPort) {
     CJ_CLOUD_HOST: 'cloud.example.test',
     CJ_TRAEFIK_HOST: 'traefik.cloud.example.test',
     CJ_COOKIE_DOMAIN: 'cloud.example.test',
+    CJ_ADMIN_USER: 'admin',
     CJ_ADMIN_PASSWORD: 'test-admin-password',
     CJ_SESSION_SECRET: '0123456789abcdef0123456789abcdef',
     CJ_CLOUD_TOKEN: 'cj_config_test_token',
@@ -107,7 +108,7 @@ test('a parent-domain cookie setting is narrowed and the legacy cookie is cleare
     method: 'POST',
     redirect: 'manual',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'password=test-admin-password&next=%2Fdashboard',
+    body: 'username=admin&password=test-admin-password&next=%2Fdashboard',
   })
   assert.equal(login.status, 302)
   const cookies = login.headers.get('set-cookie') || ''
